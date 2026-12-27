@@ -1,0 +1,20 @@
+name: Build and test game code
+on:
+  push:
+    paths: ['tools/**', 'port/**', '.github/workflows/game-code.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user python3-jinja2
+      - run: tools/fetch.sh
+      # Results only. The built game code is never uploaded.
+      - run: |
+          set -o pipefail
+          { tools/build_game.sh && tools/link_game.sh s00a && tools/selftest.sh; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Fail if any file stopped building
+        run: "! grep -v '^0 ' build/obj/result.txt"

@@ -124,4 +124,5 @@ def main():
     print("translated %d macros, %d unsupported" % (len(out), len(bad)))
     for b in bad: print("  UNSUPPORTED", b)
 
-main()
+if __name__ == "__main__":
+    main()

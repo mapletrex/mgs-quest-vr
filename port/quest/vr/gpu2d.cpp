@@ -120,11 +120,12 @@ void Gpu2D::draw(const uint8_t *p, unsigned size) {
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); run(hudProg, base, 0, 320, 240); glDisable(GL_BLEND); hudDrawn = true; }
     glDisable(GL_SCISSOR_TEST); }
 bool Gpu2D::latest(Ring &r, std::atomic<int> &n, Picture &out) { std::lock_guard<std::mutex> g(lock); int i = n.load(); if (i < 0) return false; if (r.p[i].fence) { glWaitSync(r.p[i].fence, 0, GL_TIMEOUT_IGNORED); } out = r.p[i]; return true; }
+static float clampShape(float s) { return std::min(std::max(s, 0.5f), 1.f); }
 void Gpu2D::frame(const uint32_t *f) {
     frames++; int w = std::min<int>(f[3], 640), h = std::min<int>(f[4], 480);
     auto publish = [&](Ring &r, std::atomic<int> &n, auto fill) { int i = r.next; { std::lock_guard<std::mutex> g(lock); if (r.p[i].fence) glDeleteSync(r.p[i].fence); r.p[i].fence = nullptr; }
         fill(r.p[i]); GLsync s = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); glFlush(); std::lock_guard<std::mutex> g(lock); r.p[i].fence = s; n = i; r.next = (i + 1) % 3; };
-    if (!skipWorld) publish(screen, screenNew, [&](Picture &p) { p.w = w; p.h = h; p.on = f[0] != 0; if (w > 0 && h > 0 && f[1] + w <= (unsigned)W && f[2] + h <= (unsigned)H) glCopyImageSubData(vram, GL_TEXTURE_2D, 0, f[1], f[2], 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1); });
+    if (!skipWorld) publish(screen, screenNew, [&](Picture &p) { p.w = w; p.h = h; p.on = f[0] != 0; p.shape = f[5] && f[6] ? clampShape((float)f[6] / f[5]) : 0.75f; if (w > 0 && h > 0 && f[1] + w <= (unsigned)W && f[2] + h <= (unsigned)H) glCopyImageSubData(vram, GL_TEXTURE_2D, 0, f[1], f[2], 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1); });
     if (hudDrawn) { publish(hud, hudNew, [&](Picture &p) { p.w = HUD_W; p.h = HUD_H; p.on = true; glCopyImageSubData(hudWork, GL_TEXTURE_2D, 0, 0, 0, 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, HUD_W, HUD_H, 1); }); hudDrawn = false; } }
 void Gpu2D::commands(const void *data, unsigned size) {
     const uint8_t *p = (const uint8_t *)data, *end = p + size;

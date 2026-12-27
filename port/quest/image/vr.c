@@ -162,12 +162,13 @@ int VrTestPlayer(void); void VrTest(void);
 #endif
 static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || VrTestPlayer(); }
 /* First person only while the player really has control of Snake in the normal game world. */
+static int drawing;                                                          /* the game is drawing its 3D world this tick */
 static int FirstPersonAllowed(void) {
     int s = GM_GameStatus;
     if (!GM_PlayerBody || !GM_PlayerBody->objs || !GM_PlayerControl || !GM_PlayerControl->map) return 0;
     if (!OrdinarySnake()) return 0;
     if (MgsVideoReferenceRequired() || (s & (STATE_DEMO | STATE_PADDEMO | STATE_GAME_OVER | STATE_TAKING_PHOTO)) || (GM_PlayerStatus & (PLAYER_NOT_PLAYABLE | PLAYER_GAME_OVER))) return 0;
-    if (DG_UnDrawFrameCount > 0 || (GV_PauseLevel & GV_PAUSE_READERROR)) return 0;
+    if (!drawing || DG_UnDrawFrameCount > 0 || (GV_PauseLevel & (GV_PAUSE_STOP | GV_PAUSE_READERROR))) return 0;       /* STOP: Codec, movies, forced messages, game over */
     /* Through-the-scope views are drawn by the game on the big screen. */
     if ((GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger || GM_Weapon == WP_Nikita) && (GM_PlayerStatus & PLAYER_ATTACK)) return 0;
     if (GM_Item == IT_Scope || GM_Item == IT_Camera) return 0;
@@ -240,7 +241,11 @@ void __wrap_DG_ScreenChanl(DG_CHANL *c, int i) {
     held = *hand; MATRIX view = c->eye_inv; DG_AdjustOverscan(&view);
     for (int k = 0; k < c->objs_index; k++) { DG_OBJS *o = c->queue[k]; if (!o || o->root != hand) continue;
         o->world = held; for (int n = 0; n < o->n_models; n++) { o->objs[n].world = held; gte_CompMatrix(&view, &held, &o->objs[n].screen); } } }
-void __wrap_DG_PrimChanl(DG_CHANL *c, int i) { __real_DG_PrimChanl(c, i); Capture(i); }
+static int captured;
+void __wrap_DG_PrimChanl(DG_CHANL *c, int i) { __real_DG_PrimChanl(c, i); drawing = captured = 1; Capture(i); }
+/* The Codec, movies and the game-over screen switch 3D drawing off altogether. The app must still hear about every tick. */
+void __real_DG_SortChanlSystem(int which);
+void __wrap_DG_SortChanlSystem(int which) { captured = 0; __real_DG_SortChanlSystem(which); if (!captured) { drawing = 0; Capture(which); } }
 
 /* Through a scope the view is the game's own; turning your hand turns it. */
 static int Steering(void) { return input.enabled && input.steer && (GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & PLAYER_ATTACK) && !(GM_PlayerStatus & PLAYER_PAD_OFF); }

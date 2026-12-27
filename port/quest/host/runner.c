@@ -27,7 +27,9 @@ static void Summary(const char *why) {
     fflush(stdout); }
 int host_write(int fd, const void *b, unsigned n) { return (int)write(fd, b, n); }
 void host_exit(int c) { Summary("game exited"); _exit(c); }
+void gpu_present(const void *p, unsigned n);
 void host_present(const void *p, unsigned n) {
+    gpu_present(p, n);
     const unsigned char *c = p, *end = c + n; bytes_total += n; Dump(1, p, n);
     while (c + 8 <= end) {
         uint32_t size, op; memcpy(&size, c, 4); memcpy(&op, c + 4, 4);
@@ -35,7 +37,11 @@ void host_present(const void *p, unsigned n) {
         if (op >= 40 || c + 8 + size > end) { printf("bad command %u size %u\n", op, size); host_exit(9); }
         op_count[op]++; if (op == 7 && ++frames >= frame_limit) { Summary("reached frame limit"); if (dump) fclose(dump); _exit(0); }
         c += 8 + size; } }
+/* With test/gpu_link.cpp linked in, the app's real 2D renderer answers instead. */
+__attribute__((weak)) void gpu_present(const void *p, unsigned n) {}
+__attribute__((weak)) int gpu_reply(unsigned op, void *r, unsigned n) { return 0; }
 unsigned host_reply(unsigned op, void *r, unsigned n) {
+    if (gpu_reply(op, r, n)) return 0;
     if (r) memset(r, 0, n);
     if (op == 1) { uint32_t v[7] = {15, 35, 0x1fffffff, 1, 2, 3, 4}; memcpy(r, v, sizeof v); }
     if (op >= 26 && op <= 31) ((uint32_t *)r)[0] = 1;      /* "no menu action" */

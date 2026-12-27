@@ -9,6 +9,10 @@ struct Tracked {                                  /* one sample, in the play-spa
     float stickX[2] = {}, stickY[2] = {}, trigger[2] = {}, squeeze[2] = {}; bool touch[2] = {}, stickClick[2] = {}, primary[2] = {}, secondary[2] = {}, menu = false; };
 struct RigSettings { bool snapTurn = true; float snapDegrees = 30, turnSpeed = 120; bool leftHanded = false, wristRadar = true, smoothTextures = true, gestures = true, bigScreen = false; float seatedEye = 1.65f, heightOffset = 0, weaponPitch = 0; };
 struct RigFrame { bool haveScene = false, firstPerson = false, heldValid = false; Pose worldFromStage; float held[12] = {}; float outside = 0, motion = 0; V3 body; uint32_t flags = 0; };
+/* The game's ticks arrive a few milliseconds early or late. Motion is blended along this steadier clock so it does not shake. */
+struct TickClock { double at = 0, step = 1 / 30.0; int n = 0;
+    double tick(double now) { double d = now - last; last = now; if (n && d > 0.008 && d < 0.1) step += (d - step) * 0.05; double guess = at + step, err = now - guess; if (!n++ || std::fabs(err) > 0.025) at = now; else at = guess + err * 0.12; return at; }
+private: double last = 0; };
 class Rig {
 public:
     RigSettings settings;

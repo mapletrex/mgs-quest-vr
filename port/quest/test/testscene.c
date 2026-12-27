@@ -98,14 +98,17 @@ static void SnakeScene(void) {
         void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = 0; }
     Overlay(); Radar();
     GV_PauseLevel = 0; GM_GameStatus &= ~(STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE); GM_PlayerStatus &= ~PLAYER_PAD_OFF;
-    CONTROL *c = GM_PlayerControl; static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
+    CONTROL *c = GM_PlayerControl; if (!c) return;
+    static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
     if (now != seen || action != act || mag != GM_Magazine || st != GM_PlayerStance || abs(c->mov.vx - lx) + abs(c->mov.vz - lz) > 150 || tick % 60 == 0) {
         printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action); act = action; lx = c->mov.vx; lz = c->mov.vz; }
     seen = now; mag = GM_Magazine; st = GM_PlayerStance; }
 void VrTest(void) {
     if (!tick) { FILE *f = fopen("snake-test.txt", "r"); if (f) { vr_test_mode = 1; fclose(f); } }        /* for the pretend headset, which cannot pass options */
     if (tick++ < 60) return;
-    if (vr_test_mode) { int first = !started; SnakeScene(); if (first && vr_test_mode == 2) Fog(); return; }
+    if (vr_test_mode) { int first = !started; SnakeScene(); if (first && vr_test_mode == 2) Fog();
+        if (vr_test_mode == 3) { extern void DG_StopMainChanlSystem(void), DG_RestartMainChanlSystem(void); if (tick == 140) DG_StopMainChanlSystem(); if (tick >= 140 && tick < 180) GV_PauseLevel |= GV_PAUSE_STOP; if (tick == 180) DG_RestartMainChanlSystem(); }      /* what opening the Codec does */
+        return; }
     if (!started) { started = 1; MgsVideoStage("s00a"); DG_SetCurrentGroup(1); GV_PauseLevel = 0;
         Texture(101, 640, 0, 0, 24, 26, 28, 0); Texture(102, 704, 0, 1, 30, 22, 10, 1); Texture(103, 768, 0, 0, 14, 20, 26, 1); Texture(104, 832, 0, 0, 10, 31, 16, 2);
         DG_DEF *d = Begin(1); Box(d, d->models, -4000, 0, -4000, 4000, 3000, 4000, 101, 1); Add(d, 1);

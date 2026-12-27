@@ -9,7 +9,7 @@
 class Gpu2D {
 public:
     static constexpr int W = 1024, H = 512, HUD_SCALE = 3, HUD_W = 320 * HUD_SCALE, HUD_H = 240 * HUD_SCALE;
-    struct Picture { GLuint tex = 0; GLsync fence = nullptr; int w = 320, h = 240; bool on = false; };
+    struct Picture { GLuint tex = 0; GLsync fence = nullptr; int w = 320, h = 240; bool on = false; float shape = 0.75f; };
     void init();
     void commands(const void *data, unsigned size);
     unsigned reply(unsigned op, void *out, unsigned size, unsigned buttons);

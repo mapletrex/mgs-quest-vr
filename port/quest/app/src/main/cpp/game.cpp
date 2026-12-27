@@ -68,7 +68,7 @@ unsigned host_reply(unsigned op, void *r, unsigned n) { return shared.gpu.reply(
 void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); if (port) return; shared.rig.pad(*o); }
 void host_rumble(unsigned, unsigned lo, unsigned hi) { shared.rumble = std::max(lo * 1.0f, hi * 0.7f) / 65535.f; }
 void host_vr_input(VrInput *o) { shared.rig.input(*o); }
-void host_vr_scene(const VrScene *s) { double now = appNow(); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); }
+void host_vr_scene(const VrScene *s) { static TickClock clock; double now = clock.tick(appNow()); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); }
 }
 
 static struct sigaction oldAction[NSIG];

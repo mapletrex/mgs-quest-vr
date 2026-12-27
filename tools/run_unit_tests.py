@@ -23,7 +23,7 @@ def table(fn):
     for a in calls(fn): d.setdefault(a[0], []).extend(x.strip('"') for x in a[1:] if x not in ("PRIVATE", "PUBLIC", "BEFORE"))
     return d
 exes, inc, defs, opts, libs = (table(f) for f in ("add_executable", "target_include_directories", "target_compile_definitions", "target_compile_options", "target_link_libraries"))
-targs = {a[-1]: a[2:-1] if len(a) > 3 else [] for a in calls("add_test") if a and a[0] == "NAME"}
+targs = {a[3]: [x.strip('"') for x in a[4:]] for a in calls("add_test") if len(a) > 3 and a[0] == "NAME" and a[2] == "COMMAND"}
 sh = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, errors="replace", **k)
 gccinc = sh(X + "gcc", "-print-file-name=include").stdout.strip()
 base = [X + "gcc", "-mabi=ilp32", "-std=gnu17", "-O2", "-g1", "-UNDEBUG", "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-pie", "-fno-stack-protector", "-fwrapv", "-mstrict-align", "-mno-outline-atomics",
@@ -37,7 +37,13 @@ def archive(name, kinds):
 psyz, game, quest = archive("psyz", ("psyz", "plat")), archive("game", ("game",)), archive("quest", ("quest",))
 ld = f"{T}/unit.ld"
 open(ld, "w").write(re.sub(r"\.level : \{.*?\n\}\n", "", open(O + "/image.ld").read(), flags=re.S))
+open(ld, "a").write("\n__heap_start = image_heap; __heap_end = image_heap + 0xC000000;\n")
 subprocess.run([X + "gcc", "-O1", "-g", "-static", *[f"{ROOT}/port/quest/host/{f}.c" for f in ("image", "posix", "runner")], "-o", f"{T}/runner"], check=True)
+if os.environ.get("GPU_ROOT"):                # arm64 system with Mesa: lets the graphics tests check the app's own 2D renderer
+    G = os.environ["GPU_ROOT"]; L = G + "/usr/lib/aarch64-linux-gnu"
+    for f in ("image", "posix", "runner"): subprocess.run([X + "gcc", "-O1", "-g", "-c", f"{ROOT}/port/quest/host/{f}.c", "-o", f"{T}/{f}.o"], check=True)
+    subprocess.run([X + "g++", "-std=c++17", "-O1", "-g", "-idirafter", G + "/usr/include", *[f"{ROOT}/port/quest/{f}" for f in ("test/gpu_link.cpp", "vr/gpu2d.cpp")], *[f"{T}/{f}.o" for f in ("image", "posix", "runner")], L + "/libEGL.so.1", L + "/libGLESv2.so.2", "-Wl,-rpath-link," + L, "-o", f"{T}/runner"], check=True)
+    RUN += ["-L", G, "-E", "LD_LIBRARY_PATH=" + L]
 def one(t):
     d = f"{T}/{t}"; os.makedirs(d, exist_ok=True); objs = []; lk = set(libs.get(t, []))
     full = lambda p: p if os.path.isabs(p) else f"{R}/{p}"
@@ -54,13 +60,17 @@ def one(t):
         r = sh(*base, *i, *[f"-D{x}" for x in defs.get(t, [])], *o, *m, "-c", c, "-o", f"{d}/{n}.o")
         if r.returncode: return t, "skip", (re.findall(r"error: .*", r.stderr) or ["compile"])[0]
         objs.append(f"{d}/{n}.o")
+    q = "".join(f', "{a}"' for a in (os.environ["TEST_ARGS"].split() if "TEST_ARGS" in os.environ else targs.get(t, [])) if re.fullmatch(r"[\w./=-]+", a))                # the arguments its add_test line gives it
+    open(f"{d}/start.c", "w").write(f'extern int unit_test_main(int, char **); int test_start(void) {{ static char *v[] = {{"{t}"{q}, 0}}; return unit_test_main(sizeof v / sizeof *v - 1, v); }}')
+    sh(*base, "-c", f"{d}/start.c", "-o", f"{d}/start.o"); objs.append(f"{d}/start.o")
     arch = ([game] if "mgs_game" in lk else []) + ([psyz] if lk & {"psyz", "mgs_game"} else []) + [quest]
-    r = sh(X + "ld", "-m", "aarch64linux32", "-static", "-z", "max-page-size=0x10000", "-z", "noexecstack", "--allow-multiple-definition", "-e", "unit_test_main", "-T", ld, "-o", f"{d}/t.elf", *objs, f"{O}/imports.o", "--start-group", *arch, f"{P}/lib/libc.a", "--end-group")
+    r = sh(X + "ld", "-m", "aarch64linux32", "-static", "-z", "max-page-size=0x10000", "-z", "noexecstack", "--allow-multiple-definition", "-e", "test_start", "-T", ld, "-o", f"{d}/t.elf", *objs, f"{O}/imports.o", "--start-group", *arch, f"{P}/lib/libc.a", "--end-group")
     if r.returncode: return t, "skip", "link: " + (re.findall(r"undefined reference to \S+|multiple definition of \S+", r.stderr) or [r.stderr[-150:]])[0]
-    try: r = sh(*RUN, f"{T}/runner", "t.elf", "x", "-", cwd=d, timeout=100, env={**os.environ, "RUN_SYMBOL": "unit_test_main"})
+    open(f"{d}/t.elf", "ab").write(b"\0\0\0\0MOVE")                                                        # loaded where it was linked: nothing to move
+    try: r = sh(*RUN, f"{T}/runner", "t.elf", "x", "-", cwd=d, timeout=100, env={**os.environ, "RUN_SYMBOL": "test_start", "IMAGE_BASE": "0x1F800000"})
     except subprocess.TimeoutExpired: return t, "FAIL", "timeout"
     os.remove(f"{d}/t.elf"); out = [l for l in (r.stdout + r.stderr).splitlines() if l.strip() and not l.startswith(("   op", "== game"))]
-    return t, "pass" if r.returncode == 0 else "FAIL", " / ".join(out[-6:])[:420]
+    return t, "pass" if r.returncode == 0 else "FAIL", " / ".join(out[-9:])[:900]
 tests = [t for t in exes if t.startswith("mgs_") and t.endswith("_test") and "$" not in t and (not only or t[4:-5] in only)]
 with cf.ThreadPoolExecutor(os.cpu_count()) as e: res = list(e.map(one, tests))
 for t, s_, m in res:

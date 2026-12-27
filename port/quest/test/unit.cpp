@@ -48,4 +48,7 @@ static void discTests(const char *dir) {
     r = findDiscs({d + "/zipped"}, w + "2", say); OK(!r.cue[0].empty() && r.cue[1].empty()); OK(calls > 20); for (auto &n : r.notes) printf("  note: %s\n", n.c_str());
     r = findDiscs({d + "/cut"}, w + "3", say); OK(r.cue[0].empty() && r.notes.size() == 1); for (auto &n : r.notes) printf("  note: %s\n", n.c_str());
     r = findDiscs({d + "/nothing"}, w + "4", say); OK(r.cue[0].empty() && r.notes.empty()); r = findDiscs({d + "/broken"}, w + "5", say); OK(r.cue[0].empty()); for (auto &n : r.notes) printf("  note: %s\n", n.c_str()); }
-int main(int argc, char **argv) { rigTests(); menuTests(); if (argc > 1) discTests(argv[1]); printf("%d checks, %d failed\n", ran, bad); return bad != 0; }
+static void clockTests() {
+    TickClock c; double t = 5, prev = 0, worst = 0; srand(1); for (int i = 0; i < 600; i++) { t += 1 / 30.0; double seen = c.tick(t + (rand() % 1000 - 500) / 1000.0 * 0.010); if (i > 100) worst = std::max(worst, std::fabs(seen - prev - 1 / 30.0)); prev = seen; } OK(worst < 0.0022); OK(std::fabs(prev - t) < 0.004);       /* 5 ms of shake goes in, about 1 ms comes out */
+    double after = c.tick(t + 2); OK(std::fabs(after - t - 2) < 1e-9); }                                                                                    /* a pause is not smoothed over */
+int main(int argc, char **argv) { rigTests(); clockTests(); menuTests(); if (argc > 1) discTests(argv[1]); printf("%d checks, %d failed\n", ran, bad); return bad != 0; }

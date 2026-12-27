@@ -20,7 +20,8 @@ ld += ["}", ".data : ALIGN(16) { *(.data .data.* .sdata .sdata.*) . = ALIGN(4); 
 open(f"{O}/image.ld", "w").write("\n".join(ld))
 def run(*a, **k): return subprocess.run(a, capture_output=True, text=True, **k)
 open(f"{O}/objs.rsp", "w").write("\n".join(objs))
-r = run(X + "ld", "-m", "aarch64linux32", "-r", "-o", f"{O}/probe.o", f"@{O}/objs.rsp", f"{PICO}/lib/libc.a")
+WRAP = [f"--wrap={n}" for n in "DG_ScreenChanl DG_PrimChanl GV_UpdatePadSystem MgsVideoTagChannel NewTenage GM_SeSet GM_SeSetMode GM_SeSetPan GM_SeSetSize DG_MakeCameraMatrix MgsRadarPresent".split()]
+r = run(X + "ld", "-m", "aarch64linux32", *WRAP, "-r", "-o", f"{O}/probe.o", f"@{O}/objs.rsp", f"{PICO}/lib/libc.a")
 dup = [l for l in r.stderr.splitlines() if "multiple definition" in l]
 if r.returncode: print("\n".join((dup or r.stderr.splitlines())[:25])); print(len(dup), "duplicate symbols"); sys.exit(1)
 und = sorted({l.split()[-1] for l in run(X + "nm", "-u", f"{O}/probe.o").stdout.splitlines()} - {f"{s}_{e}" for _, s in over for e in ("begin", "end")} - {"image_heap"} - {f"__{k}_array_{e}" for k in ("init", "fini", "preinit") for e in ("start", "end")})
@@ -33,6 +34,6 @@ s.append(f".bss\n.align 3\n.global host_import_table\nhost_import_table: .skip {
 open(f"{O}/imports.s", "w").write("\n".join(s))
 subprocess.run([X + "gcc", "-mabi=ilp32", "-c", f"{O}/imports.s", "-o", f"{O}/imports.o"], check=True)
 lib = run(X + "gcc", "-mabi=ilp32", "-print-libgcc-file-name").stdout.strip()
-r = run(X + "ld", "-m", "aarch64linux32", "-static", "-z", "max-page-size=0x10000", "-z", "noexecstack", "-T", f"{O}/image.ld", "-Map", f"{O}/image.map", "-o", f"{O}/game.elf", f"@{O}/objs.rsp", f"{O}/imports.o", f"{PICO}/lib/libc.a")
+r = run(X + "ld", "-m", "aarch64linux32", *WRAP, "-static", "-z", "max-page-size=0x10000", "-z", "noexecstack", "-T", f"{O}/image.ld", "-Map", f"{O}/image.map", "-o", f"{O}/game.elf", f"@{O}/objs.rsp", f"{O}/imports.o", f"{PICO}/lib/libc.a")
 if r.returncode: print(r.stderr[:3000]); sys.exit(1)
 print(f"game.elf linked. {len(und)} functions come from the app:", " ".join(und))

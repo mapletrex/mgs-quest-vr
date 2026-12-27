@@ -11,11 +11,12 @@ def record(name, lba, size, folder=False, xa=True):
     if len(n) % 2 == 0: body += b"\0"
     if xa: body += struct.pack(">HHH2sB5x", 0, 0, 0x8D55 if folder else 0x0D55, b"XA", 0)
     return bytes([len(body) + 1]) + body
-def stage(files=b""):                                     # version 1, sectors, then an end marker
-    d = struct.pack("<BBh", 1, 0, 1) + files + struct.pack("<HBBi", 0, 0, 0, 0)
-    return d.ljust(S, b"\0")
+SCRIPT = struct.pack(">I", 4) + bytes(4) + struct.pack(">I", 4) + b"\x40\0\0\0" + struct.pack(">I", 0) + bytes(16)   # an empty level script
+def stage():                                              # one header sector (file list), then the script
+    tags = struct.pack("<HBBi", 0xEA54, ord("c"), ord("g"), 0) + struct.pack("<HBBi", 0, ord("c"), 255, len(SCRIPT)) + struct.pack("<HBBi", 0, 0, 0, 0)
+    return (struct.pack("<BBh", 1, 0, 2) + tags).ljust(S, b"\0") + SCRIPT.ljust(S, b"\0")
 names = [b"init", b"title", b"s00a"]
-table = b"".join(n.ljust(8, b"\0") + struct.pack("<I", 1 + i) for i, n in enumerate(names))
+table = b"".join(n.ljust(8, b"\0") + struct.pack("<I", 1 + 2 * i) for i, n in enumerate(names))
 exe = b"PS-X EXE" + bytes(20) + struct.pack("<I", S)
 files = {"BRF.DAT;1": b"", "DEMO.DAT;1": b"", "FACE.DAT;1": b"", "RADIO.DAT;1": b"", "SLPM_862.47;1": exe.ljust(2 * S, b"\0"),
          "STAGE.DIR;1": (struct.pack("<I", len(table)) + table).ljust(S, b"\0") + b"".join(stage() for _ in names), "VOX.DAT;1": b"", "ZMOVIE.STR;1": bytes(S)}

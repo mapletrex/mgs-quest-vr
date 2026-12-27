@@ -1,0 +1,34 @@
+/* Desktop check: replays what the game sent and renders it exactly as the headset app does, into PNG-ready PPM files. */
+#include "../vr/world.h"
+#include "../vr/rig.h"
+#include "../vr/view.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <cstdarg>
+#include <vector>
+void vrLog(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); }
+static void save(const char *name, int w, int h) { std::vector<uint8_t> p(w * h * 4); glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, p.data()); FILE *f = fopen(name, "wb"); fprintf(f, "P6 %d %d 255\n", w, h); for (int y = h - 1; y >= 0; y--) for (int x = 0; x < w; x++) fwrite(&p[(y * w + x) * 4], 1, 3, f); fclose(f); }
+int main(int argc, char **argv) {
+    EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr); eglInitialize(d, nullptr, nullptr); eglBindAPI(EGL_OPENGL_ES_API);
+    const EGLint ca[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, 0, EGL_NONE}; EGLConfig c; EGLint n; eglChooseConfig(d, ca, &c, 1, &n); const EGLint xa[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE}; EGLContext x = eglCreateContext(d, c, EGL_NO_CONTEXT, xa);
+    if (!eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, x)) { puts("no GL"); return 1; }
+    printf("GL: %s\n", glGetString(GL_VERSION)); GLuint any; glGenVertexArrays(1, &any);
+    Gpu2D gpu; World world; Rig rig; Viewer viewer; gpu.init(); world.initShared(); world.initRender(); viewer.init(&gpu, &world, &rig);
+    FILE *f = fopen(argv[1], "rb"); uint32_t h[2]; std::vector<uint8_t> b; int scenes = 0; double now = 1; Tracked t; t.headValid = true; t.head.p = {0.1f, 1.7f, 0.2f}; t.handValid[0] = t.handValid[1] = true;
+    
+    while (fread(h, 8, 1, f) == 1) { b.resize(h[1]); if (fread(b.data(), 1, h[1], f) != h[1]) break; now += 0.004;
+        if (h[0] == 1) { gpu.commands(b.data(), h[1]); static uint8_t sink[1024 * 512 * 4]; (void)sink; }
+        if (h[0] == 3 && h[1] == sizeof t) { memcpy(&t, b.data(), sizeof t); rig.sample(t, now); VrInput in; rig.input(in); }
+        if (h[0] == 2) { VrScene s; memcpy(&s, b.data(), sizeof s); static std::vector<uint8_t> low; size_t need = b.size() - sizeof s;
+            /* the scene carries 32-bit addresses, so its arrays must live below 4 GB here too */
+            static uint8_t *lowmem = nullptr; extern uint8_t *lowAlloc(size_t); if (!lowmem) lowmem = lowAlloc(64 << 20); memcpy(lowmem, b.data() + sizeof s, need);
+            uint32_t at = (uint32_t)(uintptr_t)lowmem; s.parts = at; s.quads = at + s.n_parts * sizeof(VrPart); s.effects = s.quads + s.n_quads * sizeof(VrQuad);
+            now += 0.029; if (getenv("SKIP_WORLD")) gpu.skipWorld = s.flags & VR_FIRST_PERSON; world.submit(s, gpu, now); rig.scene(s, now); scenes++; } }
+    int W = 1200, H = 1200; GLuint tex = makeTexture(W, H, GL_RGBA8, GL_NEAREST), fbo = makeTarget(tex), rb; glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, W, H); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
+    for (int i = 0; i < 90; i++) { now += 0.0139; rig.sample(t, now); viewer.begin(now, t); }
+    for (int eye = 0; eye < 2; eye++) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, W, H); Pose e = t.head * Pose{{}, {eye ? 0.032f : -0.032f, 0, 0}}; viewer.eye(e, {-0.87f, 0.87f, 0.87f, -0.87f}); glBindFramebuffer(GL_FRAMEBUFFER, fbo); char name[300]; snprintf(name, sizeof name, "%s_eye%d.ppm", argv[2], eye); save(name, W, H); }
+    printf("scenes %d, 2D frames %u, 2D draws %u, copies %u, texture layers %u, decodes %u, GL error %x\n", scenes, gpu.frames, gpu.draws, gpu.syncs, world.layersUsed, world.decodes, glGetError());
+    Gpu2D::Picture p; if (gpu.latestScreen(p)) { GLuint fb = makeTarget(p.tex); glBindFramebuffer(GL_FRAMEBUFFER, fb); std::vector<uint8_t> q(p.w * p.h * 4); glReadPixels(0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, q.data()); char name[300]; snprintf(name, sizeof name, "%s_screen.ppm", argv[2]); FILE *o = fopen(name, "wb"); fprintf(o, "P6 %d %d 255\n", p.w, p.h); for (int i = 0; i < p.w * p.h; i++) fwrite(&q[i * 4], 1, 3, o); fclose(o); }
+    return 0; }
+#include <sys/mman.h>
+uint8_t *lowAlloc(size_t n) { void *p = mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0); return (uint8_t *)p; }

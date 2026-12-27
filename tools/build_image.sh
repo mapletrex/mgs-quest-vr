@@ -3,27 +3,30 @@
 # Usage: build_image.sh REINTEGRAL_DIR GENERATED_DIR PICOLIBC_DIR OUT_DIR
 set -uo pipefail
 export ROOT=$(cd "$(dirname "$0")/.." && pwd) R=$(realpath "$1") W=$(realpath "$2") PICO=$(realpath "$3"); mkdir -p "$4"; export O=$(realpath "$4") X=aarch64-linux-gnu-
-export P=$R/vendor/psyz/psyz/src; export V=$R/vendor/psyz/psyz; mkdir -p "$O/obj" "$O/src"; rm -f "$O"/obj/*
+export P=$R/vendor/psyz/psyz/src; export V=$R/vendor/psyz/psyz; mkdir -p "$O/obj" "$O/src"; [ -n "${KEEP:-}" ] || rm -f "$O"/obj/*
 {
   sed -n 's/^    "\(.*\.c\)"$/game \1/p' "$W/mgs_sources.cmake" | sort -u | grep -v '/src/mgs_safety\.c$'
   grep -oE '\.\./decomp/src/[^ )]+\.c|src/psyz/[^ )]+\.c' "$V/CMakeLists.txt" | grep -vE 'libsnd|hw_sqrt|dbgserver' | sort -u | sed "s#^\.\./#$R/vendor/psyz/#; s#^src/#$P/#; s#^#psyz #"
   printf 'psyz %s\n' "$P/psyz/"{vlc,mdec_decode}.c
   printf 'plat %s\n' "$P/platform/"{plat_unix,sdl3_log,sdl3_audio,sdl3_os,sdl3_gpu,psyz}.c "$R/renderers/godot/native/input_capture.c"
-  ls "$R"/src/*.c | grep -vE '/(main|mgs_threads|mgs_crash_win32)\.c' | sed 's/^/host /'
+  ls "$R"/src/*.c | grep -vE '/(main|mgs_threads|mgs_crash_win32|mgs_godot_[a-z_]*)\.c' | sed 's/^/host /'
   ls "$ROOT"/port/quest/image/*.c | sed 's/^/quest /'
+  [ -z "${VR_TEST_SCENE:-}" ] || echo "quest $ROOT/port/quest/test/testscene.c"
 } | sort -u > "$O/sources.txt"
 printf '#define MGS_RELEASE_VERSION "0.3.1-quest"\n#define MGS_BUILD_COMMIT "quest"\n' > "$O/src/mgs_build.h"
 one() { kind=$1 f=$2; b=$(echo "$kind/${f#/}" | sed "s#$W/##; s#${R#/}/##; s#${ROOT#/}/##; s#${W#/}/##; s#[/.]#_#g"); src=$f; D=
+  if [ -n "${KEEP:-}" ] && [ -f "$O/obj/$b.o" ] && [ "$O/obj/$b.o" -nt "$f" ] && [ $kind != quest ]; then echo "0 $kind $f $O/obj/$b.o"; return; fi
   case $kind in
     game) src=$O/src/$b.c; grep -vE '^(#pragma (section|data_seg|bss_seg)|__declspec\(allocate)' "$f" > "$src"
-      D="-DINTEGRAL -DMGS_NATIVE -DMGS_GODOT_SCENE -include $R/include/mgs_native.h -iquote $(dirname "$f")"
+      D="-DINTEGRAL -DMGS_NATIVE -include $R/include/mgs_native.h -iquote $(dirname "$f")"
       case $f in */main/main.c) D="$D -Dmain=mgs_main";; */libsio/dummy.c) D="$D -Dgetchar=mgs_sio_getchar";;
         */stage/*.c) D="$D -D_StageCharacterEntries=MgsStageEntries_$(basename "$f" .c)";;
+        */libdg/bound.c|*/libdg/trans.c|*/libdg/shade.c) D="$D -DMGS_GODOT_SCENE";;   # off-camera models stay lit
         */zako14/override.c) sed -i 's/^static void s14e_/void s14e_/' "$src";; esac;;
     psyz) D="-Urandom -I$R/vendor/psyz/decomp/include";;
     plat) D="-DPSYZ_GODOT_REMOTE -D_FILE_OFFSET_BITS=64 -iquote $P/platform -I$P";;
-    host) D="-DINTEGRAL -DMGS_NATIVE -DMGS_GODOT_SCENE -I$W -I$O/src";;
-    quest) D="-DINTEGRAL -DMGS_NATIVE -DMGS_GODOT_SCENE -I$O/src";;
+    host) D="-DINTEGRAL -DMGS_NATIVE -I$W -I$O/src";;
+    quest) D="-DINTEGRAL -DMGS_NATIVE -fcommon -I$O/src";;
   esac
   ${X}gcc -mabi=ilp32 -std=gnu17 -O2 -g1 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-strict-aliasing -fwrapv -fno-common \
     -funsigned-char -mstrict-align -mno-outline-atomics -ffixed-x18 -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -nostdinc \

@@ -1,5 +1,6 @@
 #include "image.h"
 #include "../host_api.h"
+#include "../vr_shared.h"
 #include <elf.h>
 #include <errno.h>
 #include <stdio.h>
@@ -43,7 +44,7 @@ extern uint32_t image_enter(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, ui
 static const struct { const char *name; void *fn; } host[] = {
     FN(host_open), FN(host_close), FN(host_read), FN(host_write), FN(host_seek), FN(host_stat), FN(host_list), FN(host_mkdir), FN(host_remove),
     FN(host_now_ns), FN(host_sleep_us), FN(host_exit), FN(host_present), FN(host_reply), FN(host_audio_put), FN(host_audio_queued),
-    FN(host_audio_pause), FN(host_audio_clear), FN(host_pad), FN(host_rumble)};
+    FN(host_audio_pause), FN(host_audio_clear), FN(host_pad), FN(host_rumble), FN(host_vr_input), FN(host_vr_scene)};
 int image_load(const void *elf, long n) {
     if (!(file = malloc(n))) return -1;
     memcpy(file, elf, n);

@@ -37,7 +37,7 @@ void MgsGodotRequest(uint32_t op, const void *h, uint32_t hn, uint32_t bytes, vo
 bool MgsGodotConnect(void) {
     if (connected) return true;
     if (!(commands = malloc(LIMIT))) Fail("cannot allocate command buffer");
-    const uint32_t need = 29u | 536870882u;                    /* full 3D scene, not the flat picture */
+    const uint32_t need = 29u;       /* 2D commands only; vr.c supplies the 3D scene */
     uint32_t hello[10] = {0x3152474d, 15, 35, 20, UINT32_MAX, need, 1, 2, 3, 4}, got[7];
     MgsGodotExchange(MGS_GODOT_HELLO, hello, sizeof hello, got, sizeof got);
     if (got[0] != 15 || got[1] < 30 || got[1] > 35 || (got[2] & need) != need) Fail("app and game versions do not match");

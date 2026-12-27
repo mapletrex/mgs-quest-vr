@@ -1,0 +1,195 @@
+#include "world.h"
+#include <algorithm>
+#include <cstring>
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#endif
+static const float MM = 0.001f;
+static const char *VS = R"(
+layout(location=0) in ivec4 a_pos; layout(location=1) in vec2 a_uv; layout(location=2) in uvec4 a_color; layout(location=3) in uint a_layer;
+uniform mat4 u_viewProj; uniform vec3 u_eye; uniform sampler2D u_parts; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags;
+void main() { int i = a_pos.w & 65535; ivec2 at = ivec2((i % 256) * 4, i / 256); vec4 r0 = texelFetch(u_parts, at, 0), r1 = texelFetch(u_parts, at + ivec2(1, 0), 0), r2 = texelFetch(u_parts, at + ivec2(2, 0), 0), x = texelFetch(u_parts, at + ivec2(3, 0), 0);
+    vec4 p = vec4(vec3(a_pos.xyz), 1.0); vec3 w = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) * 0.001;
+    gl_Position = x.y > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : u_viewProj * vec4(w, 1.0); gl_Position.z -= clamp(x.x, -2000.0, 2000.0) * 4e-6; v_far = w - u_eye;
+    v_uv = a_uv + 0.5; v_color = vec3(a_color.rgb) / 128.0; v_flags = a_color.a; v_layer = a_layer; })";
+static const char *VS_FX = R"(
+layout(location=0) in vec3 a_pos; layout(location=1) in vec2 a_uv; layout(location=2) in vec4 a_color; layout(location=3) in uint a_layer;
+uniform mat4 u_viewProj; uniform vec3 u_eye; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags;
+void main() { gl_Position = u_viewProj * vec4(a_pos, 1.0); v_far = a_pos - u_eye; gl_Position.z -= 0.0006; v_uv = a_uv + 0.5; v_color = a_color.rgb * 255.0 / 128.0; v_flags = uint(a_color.a * 255.0 + 0.5); v_layer = a_layer; })";
+/* flags: 1 textured, 2 see-through, 4.. blend rule. Output is premultiplied so one blend state covers three of the PS1's four rules. */
+static const char *FS = R"(
+in vec2 v_uv; in vec3 v_color; in vec3 v_far; flat in uint v_layer; flat in uint v_flags; layout(location=0) out vec4 o; uniform sampler2DArray u_pages; uniform vec2 u_fog; uniform float u_bright; uniform float u_time; uniform int u_smooth;
+void main() { vec3 c = v_color * 0.5; float a = 1.0; bool blend = (v_flags & 2u) != 0u;
+    if ((v_flags & 16u) != 0u) {      /* stealth camouflage: the PS1 copied the TV picture; here it is a faint shimmer, brighter at the edges */
+        vec3 n = normalize(cross(dFdx(v_far), dFdy(v_far))); float rim = 1.0 - abs(dot(n, normalize(v_far))), wave = 0.5 + 0.5 * sin(v_far.y * 60.0 + u_time * 5.0); float k = 0.05 + 0.30 * rim * rim + 0.05 * wave; o = vec4(vec3(0.42, 0.62, 0.66) * k, k * 0.6); return; }
+    if ((v_flags & 1u) != 0u) { vec3 uvw = vec3(v_uv / 256.0, float(v_layer));
+        if (blend) { vec4 t = texelFetch(u_pages, ivec3(ivec2(v_uv) & 255, int(v_layer)), 0); if (t.a < 0.25) discard; blend = t.a > 0.75; c = t.rgb * v_color; }
+        else { vec4 t;
+            if (u_smooth != 0) { vec2 fw = max(fwidth(v_uv), vec2(1e-4)), f = fract(v_uv) - 0.5; vec2 snapped = floor(v_uv) + 0.5 + sign(f) * clamp((abs(f) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 0.5) * 0.999; t = texture(u_pages, vec3((fw.x > 1.0 || fw.y > 1.0 ? v_uv : snapped) / 256.0, uvw.z)); }
+            else t = texelFetch(u_pages, ivec3(ivec2(v_uv) & 255, int(v_layer)), 0);
+            if (t.a < 0.5) discard; c = t.rgb / t.a * v_color; } }
+    c = min(c, vec3(1.0)) * u_bright * (1.0 - clamp((length(v_far) - u_fog.x) * u_fog.y, 0.0, 1.0)); uint m = (v_flags >> 2) & 3u;
+    if (blend) { if (m == 0u) { c *= 0.5; a = 0.5; } else if (m == 3u) { c *= 0.25; a = 0.0; } else a = 0.0; }
+    o = vec4(c, a); })";
+static const char *VS_HAND = R"(layout(location=0) in vec3 a_pos; layout(location=1) in vec3 a_normal; layout(location=2) in vec2 a_bend; uniform mat4 u_viewProj, u_model; uniform vec4 u_curl; uniform vec3 u_light; uniform float u_side; out vec3 v_c;
+void main() { vec3 p = a_pos, n = a_normal; int finger = int(a_bend.x + 0.5); if (finger > 0) { float curl = finger == 1 ? u_curl.x : finger == 5 ? u_curl.z : u_curl.y; vec3 base = finger == 5 ? vec3(-0.028, -0.005, -0.015) : vec3(0.0, 0.0, -0.045); float k = curl * (finger == 5 ? 0.7 : 1.35);
+        for (int s = 0; s < int(a_bend.y + 0.5); s++) { float z0 = base.z - float(s) * 0.034; if (p.z < z0 || s == 0) { float c = cos(k), q = sin(k); vec3 d = p - vec3(0.0, base.y, z0); p = vec3(p.x, base.y + d.y * c + d.z * q, z0 - d.y * q + d.z * c); n = vec3(n.x, n.y * c + n.z * q, -n.y * q + n.z * c); } } }
+    p.x *= u_side; n.x *= u_side; vec3 w = mat3(u_model) * n; float l = 0.45 + 0.55 * max(dot(normalize(w), normalize(vec3(0.3, 0.9, 0.25))), 0.0); v_c = (a_bend.x > 0.5 ? vec3(0.17, 0.19, 0.2) : vec3(0.13, 0.15, 0.16)) * l * u_light; gl_Position = u_viewProj * u_model * vec4(p, 1.0); })";
+static const char *VS_PANEL = R"(uniform mat4 u_viewProj, u_model; uniform vec4 u_uv; uniform vec3 u_size; out vec2 v_uv;
+const vec2 K[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 0), vec2(1, 1), vec2(0, 1));
+void main() { int i = gl_VertexID / 6; vec2 q = K[gl_VertexID % 6];
+    float x = (float(i) + q.x) / 24.0; vec3 p = vec3((x - 0.5) * u_size.x, (0.5 - q.y) * u_size.y, 0.0); if (u_size.z > 0.0) { float a = p.x / u_size.z; p.x = sin(a) * u_size.z; p.z = u_size.z * (1.0 - cos(a)); }
+    v_uv = mix(u_uv.xy, u_uv.zw, vec2(x, q.y)); gl_Position = u_viewProj * u_model * vec4(p, 1.0); })";
+static const char *FS_PANEL = R"(in vec2 v_uv; layout(location=0) out vec4 o; uniform sampler2D u_tex; uniform float u_alpha; uniform int u_opaque; uniform vec2 u_texSize; uniform vec4 u_dial; uniform vec2 u_turn;   /* dial: centre and radius in 320x240 units */
+void main() { vec2 uv = v_uv; float edge = 1.0;
+    if (u_dial.z > 0.0) { vec2 q = uv * vec2(320.0, 240.0) - u_dial.xy; float r = length(q); if (r > u_dial.z) discard; edge = smoothstep(u_dial.z, u_dial.z - 1.5, r); q = vec2(-q.x * u_turn.x - q.y * u_turn.y, q.x * u_turn.y - q.y * u_turn.x); uv = (q + u_dial.xy) / vec2(320.0, 240.0); } if (u_texSize.x > 0.0) { vec2 p = uv * u_texSize, fw = max(fwidth(p), vec2(1e-4)), f = fract(p) - 0.5; p = floor(p) + 0.5 + sign(f) * clamp((abs(f) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 0.5); uv = p / u_texSize; }
+    vec4 c = texture(u_tex, uv); if (u_dial.z > 0.0) { c = vec4(0.01, 0.05, 0.045, 0.8) * (1.0 - c.a) + c; c = mix(vec4(0.1, 0.45, 0.38, 1.0), c, edge); } o = u_opaque != 0 ? vec4(c.rgb, 1.0) : c * u_alpha; })";
+static const char *VS_TINT = R"(void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); })";
+static const char *FS_TINT = R"(uniform vec4 u_c; layout(location=0) out vec4 o; void main() { o = u_c; })";
+static const char *VS_ROOM = R"(uniform mat4 u_viewProj; out vec2 v_p; void main() { vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; v_p = q * 12.0; gl_Position = u_viewProj * vec4(q.x * 12.0, 0.0, q.y * 12.0, 1.0); })";
+static const char *FS_ROOM = R"(in vec2 v_p; layout(location=0) out vec4 o; void main() { vec2 g = abs(fract(v_p) - 0.5) / fwidth(v_p); float l = 1.0 - min(min(0.5 / fwidth(v_p.x) - g.x, 0.5 / fwidth(v_p.y) - g.y), 1.0), d = length(v_p); o = vec4(mix(vec3(0.008, 0.012, 0.012), vec3(0.03, 0.10, 0.08), clamp(l, 0.0, 1.0)) * clamp(1.0 - d / 11.0, 0.0, 1.0), 1.0); })";
+
+struct HV { float p[3], n[3], b[2]; };
+static void block(std::vector<HV> &o, V3 a, V3 b, int finger, int segs, float taper) {       /* a tapered box */
+    static const int f[6][4] = {{0, 1, 3, 2}, {5, 4, 6, 7}, {4, 0, 2, 6}, {1, 5, 7, 3}, {4, 5, 1, 0}, {2, 3, 7, 6}}; V3 c[8], m = (a + b) * 0.5f;
+    for (int i = 0; i < 8; i++) { c[i] = {i & 1 ? b.x : a.x, i & 2 ? b.y : a.y, i & 4 ? b.z : a.z}; if (!(i & 4)) { c[i].x = m.x + (c[i].x - m.x) * taper; c[i].y = m.y + (c[i].y - m.y) * taper; } }
+    for (auto &q : f) { V3 n = normalize(cross(c[q[1]] - c[q[0]], c[q[2]] - c[q[0]])); if (dot(n, c[q[0]] - m) < 0) n = n * -1; for (int k : {0, 1, 2, 0, 2, 3}) { V3 p = c[q[k]]; o.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}, {(float)finger, (float)segs}}); } } }
+void World::initShared() {
+    glGenTextures(1, &array); glBindTexture(GL_TEXTURE_2D_ARRAY, array); glTexStorage3D(GL_TEXTURE_2D_ARRAY, LEVELS, GL_RGBA8, PAGE, PAGE, LAYERS);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4); glGetError(); page.resize(PAGE * PAGE); }
+void World::initRender() {
+    prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); roomProg = makeProgram(VS_ROOM, FS_ROOM);
+    handProg = makeProgram(VS_HAND, "in vec3 v_c; layout(location=0) out vec4 o; void main() { o = vec4(v_c, 1.0); }");
+    partTex = makeTexture(1024, 16, GL_RGBA32F, GL_NEAREST); matrices.assign(1024 * 16 * 4, 0);
+    glGenVertexArrays(1, &vao); glBindVertexArray(vao); glGenBuffers(1, &vbo); glGenBuffers(1, &ibo); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    for (int i = 0; i < 4; i++) glEnableVertexAttribArray(i);
+    glVertexAttribIPointer(0, 4, GL_SHORT, sizeof(GVert), (void *)0); glVertexAttribPointer(1, 2, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(GVert), (void *)8); glVertexAttribIPointer(2, 4, GL_UNSIGNED_BYTE, sizeof(GVert), (void *)10); glVertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT, sizeof(GVert), (void *)14);
+    glGenVertexArrays(1, &fxVao); glBindVertexArray(fxVao); glGenBuffers(1, &fxVbo); glBindBuffer(GL_ARRAY_BUFFER, fxVbo); for (int i = 0; i < 4; i++) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(FxVert), (void *)0); glVertexAttribPointer(1, 2, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(FxVert), (void *)12); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(FxVert), (void *)14); glVertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT, sizeof(FxVert), (void *)18);
+    /* A right glove in grip space: -Z along the fingers, +Y out of the back of the hand. Mirrored for the left. */
+    std::vector<HV> h; block(h, {-0.042f, -0.014f, -0.045f}, {0.040f, 0.014f, 0.045f}, 0, 0, 0.94f); block(h, {-0.032f, -0.022f, 0.045f}, {0.032f, 0.022f, 0.15f}, 0, 0, 1.0f);
+    static const float len[4] = {0.080f, 0.088f, 0.082f, 0.066f};
+    for (int f = 0; f < 4; f++) { float x = -0.031f + f * 0.0205f; for (int s = 0; s < 3; s++) { float z = -0.045f - s * len[f] / 3; block(h, {x - 0.0092f, -0.0095f, z - len[f] / 3}, {x + 0.0092f, 0.0095f, z}, f + 1 > 4 ? 4 : f + 1, s + 1, 0.94f); } }
+    for (int s = 0; s < 2; s++) block(h, {-0.058f + s * 0.004f, -0.016f, -0.015f - (s + 1) * 0.032f}, {-0.038f + s * 0.004f, 0.006f, -0.015f - s * 0.032f}, 5, s + 1, 0.92f);
+    handCount = (int)h.size(); glGenVertexArrays(1, &handVao); glBindVertexArray(handVao); glGenBuffers(1, &handVbo); glBindBuffer(GL_ARRAY_BUFFER, handVbo); glBufferData(GL_ARRAY_BUFFER, h.size() * sizeof(HV), h.data(), GL_STATIC_DRAW);
+    for (int i = 0; i < 3; i++) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(HV), (void *)0); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(HV), (void *)12); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(HV), (void *)24);
+    glGenVertexArrays(1, &quadVao); glBindVertexArray(0); }
+
+/* --- textures: each PS1 texture page + palette pair in use becomes one layer with its own mip levels --- */
+void World::decode(int layer, uint16_t tp, uint16_t clut, bool stp, Gpu2D &g) {
+    int bx = (tp & 15) * 64, by = (tp >> 4 & 1) * 256, depth = tp >> 7 & 3; uint32_t pal[256]; int n = depth == 0 ? 16 : 256, cx = (clut & 63) * 16, cy = clut >> 6 & 511;
+    auto rgba = [&](uint16_t c) -> uint32_t { if (!c) return 0; uint32_t r = c & 31, gg = c >> 5 & 31, b = c >> 10 & 31; r = r << 3 | r >> 2; gg = gg << 3 | gg >> 2; b = b << 3 | b >> 2; return r | gg << 8 | b << 16 | (stp && !(c & 0x8000) ? 128u : 255u) << 24; };
+    if (depth < 2) for (int i = 0; i < n; i++) pal[i] = rgba(g.shadow[cy][(cx + i) & 1023]);
+    for (int y = 0; y < PAGE; y++) { const uint16_t *row = g.shadow[(by + y) & 511]; uint32_t *o = &page[y * PAGE];
+        if (depth == 0) for (int x = 0; x < PAGE; x++) o[x] = pal[row[(bx + (x >> 2)) & 1023] >> ((x & 3) * 4) & 15];
+        else if (depth == 1) for (int x = 0; x < PAGE; x++) o[x] = pal[row[(bx + (x >> 1)) & 1023] >> ((x & 1) * 8) & 255];
+        else for (int x = 0; x < PAGE; x++) o[x] = rgba(row[(bx + x) & 1023]); }
+    glBindTexture(GL_TEXTURE_2D_ARRAY, array); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, PAGE, PAGE, 1, GL_RGBA, GL_UNSIGNED_BYTE, page.data()); decodes++;
+    if (stp) return;                                          /* see-through surfaces are read exactly, without smaller versions */
+    static thread_local std::vector<uint32_t> small; small = page;
+    for (int l = 1, w = PAGE / 2; l < LEVELS; l++, w /= 2) {
+        for (int y = 0; y < w; y++) for (int x = 0; x < w; x++) { uint32_t a = small[y * 2 * w * 2 + x * 2], b = small[y * 2 * w * 2 + x * 2 + 1], c = small[(y * 2 + 1) * w * 2 + x * 2], d = small[(y * 2 + 1) * w * 2 + x * 2 + 1], o = 0;
+            for (int s = 0; s < 32; s += 8) o |= (((a >> s & 255) + (b >> s & 255) + (c >> s & 255) + (d >> s & 255) + 2) >> 2) << s;
+            small[y * w + x] = o; }
+        glTexSubImage3D(GL_TEXTURE_2D_ARRAY, l, 0, 0, layer, w, w, 1, GL_RGBA, GL_UNSIGNED_BYTE, small.data()); } }
+int World::layerFor(uint16_t tp, uint16_t clut, bool stp, Gpu2D &g) {
+    int depth = tp >> 7 & 3; tp &= 0x19f; if (depth >= 2) clut = 0;
+    uint32_t key = tp | (uint32_t)clut << 9 | (uint32_t)stp << 25; auto it = lookup.find(key); int i;
+    if (it != lookup.end()) i = it->second;
+    else { i = 0; for (int k = 1; k < LAYERS; k++) if (layers[k].used < layers[i].used) i = k;
+        if (layers[i].used == clock) return 0;               /* more textures in one view than we can hold */
+        if (layers[i].key != ~0u) lookup.erase(layers[i].key);
+        layers[i].key = key; layers[i].rev = ~0ull; lookup[key] = i; }
+    if (layers[i].used == clock) return i;
+    layers[i].used = clock; layersUsed++;
+    uint64_t rev = 0; for (int c = 0, n = depth == 0 ? 1 : depth == 1 ? 2 : 4; c < n; c++) rev = rev * 1000003 + g.cellRev[tp >> 4 & 1][((tp & 15) + c) & 15];
+    if (depth < 2) { int row = clut >> 6 & 511, col = clut & 63; for (int c = 0; c < (depth ? 16 : 1); c++) rev = rev * 1000003 + g.clutRev[row][(col + c) & 63]; }
+    if (rev != layers[i].rev) { layers[i].rev = rev; decode(i, tp, clut, stp, g); }
+    return i; }
+
+void World::submit(const VrScene &s, Gpu2D &g, double now) {
+    auto f = std::make_shared<Frame>(); f->head = s; f->time = now;
+    const VrPart *ps = (const VrPart *)(uintptr_t)s.parts; const VrQuad *q = (const VrQuad *)(uintptr_t)s.quads; const VrEffect *e = (const VrEffect *)(uintptr_t)s.effects;
+    f->parts.assign(ps, ps + s.n_parts); f->effects.assign(e, e + s.n_effects); clock++; layersUsed = 0;
+    for (unsigned i = 0; i < s.n_parts; i++) f->index[(uint64_t)ps[i].object << 32 | ps[i].piece] = i;
+    V3 light; int lit = 0; f->verts.reserve(s.n_quads * 4); f->opaque.reserve(s.n_quads * 6);
+    for (unsigned i = 0; i < s.n_quads; i++) { const VrQuad &k = q[i]; bool blend = k.code & 2; const VrPart &part = ps[k.v[0].part];
+        if (part.flags & PART_PLAYER) { for (auto &v : k.v) { light = light + V3{(float)v.r, (float)v.g, (float)v.b}; lit++; } continue; }   /* you are Snake: his body would block your view, but it says how bright it is here */
+        if (part.flags & PART_OTHER_HELD) continue;
+        bool camo = k.code & 4 && (k.tpage >> 7 & 3) == 2 && (k.tpage & 15) < 10 && !(k.tpage & 16); if (camo) blend = true;      /* textured with the TV picture itself */
+        int layer = k.code & 4 && !camo ? layerFor(k.tpage, k.clut, blend, g) : 0; uint32_t at = (uint32_t)f->verts.size(); uint8_t fl = (k.code & 4 ? 1 : 0) | (blend ? 2 : 0) | (k.tpage >> 5 & 3) << 2 | (camo ? 16 : 0);
+        for (auto &v : k.v) f->verts.push_back({v.x, v.y, v.z, v.part, v.u, v.v, v.r, v.g, v.b, fl, (uint16_t)layer});
+        auto &list = blend ? f->blended : k.flags & PART_BOTH_FACES ? f->opaqueTwoSided : f->opaque;
+        for (uint32_t c : {0u, 1u, 2u, 1u, 3u, 2u}) list.push_back(at + c);
+        if (!blend && !part.flags) for (int c : {0, 1, 2, 1, 3, 2}) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; f->walls.push_back({(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}); } }
+    for (auto &x : f->effects) f->effectLayer.push_back(x.textured ? layerFor(x.tpage, x.clut, x.code & 2, g) : 0);
+    f->light = lit ? light * (1.f / (lit * 128.f)) : V3{1, 1, 1};
+    GLsync sy = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); glFlush();
+    std::lock_guard<std::mutex> l(lock); if (fence) glDeleteSync(fence); fence = sy; pending = f; }
+
+bool World::begin(double now, const float *held, V3 head, V3 fwd) {
+    { std::lock_guard<std::mutex> l(lock); if (fence) { glWaitSync(fence, 0, GL_TIMEOUT_IGNORED); }
+      if (pending) { previous = current; current = pending; pending = nullptr; if (previous && (previous->head.flags & VR_FIRST_PERSON) != (current->head.flags & VR_FIRST_PERSON)) previous = nullptr; } }
+    if (!current) return false;
+    Frame &c = *current; float dt = clampf(float(now - lastBegin), 0, 0.1f); lastBegin = now; clockTime = (float)std::fmod(now, 1000.0);
+    V3 want{clampf(c.light.x, 0.3f, 1.5f), clampf(c.light.y, 0.3f, 1.5f), clampf(c.light.z, 0.3f, 1.5f)}; if (!(c.head.flags & VR_FIRST_PERSON)) want = {1, 1, 1}; handLight = lerp(handLight, want, clampf(dt * 6, 0, 1));
+    if (uploaded != current) { uploaded = current; glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBufferData(GL_ARRAY_BUFFER, c.verts.size() * sizeof(GVert), c.verts.data(), GL_STREAM_DRAW);
+        nOpaque = (int)c.opaque.size(); nTwoSided = (int)c.opaqueTwoSided.size(); nBlended = (int)c.blended.size();
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (nOpaque + nTwoSided + nBlended) * 4, nullptr, GL_STREAM_DRAW); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, nOpaque * 4, c.opaque.data()); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, nOpaque * 4, nTwoSided * 4, c.opaqueTwoSided.data()); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, (nOpaque + nTwoSided) * 4, nBlended * 4, c.blended.data()); }
+    /* Blend each piece between the last two ticks. Jumps (doors, teleports, new objects) are not blended. */
+    float t = 1; if (previous) { double span = clampf(float(c.time - previous->time), 0.012f, 0.1f); t = clampf(float((now - c.time) / span), 0, 1); }
+    int n = std::min<int>((int)c.parts.size(), 4096);
+    for (int i = 0; i < n; i++) { const VrPart &p = c.parts[i]; float *o = &matrices[(i / 256 * 1024 + i % 256 * 4) * 4]; const float *a = p.m; float m[12];
+        if (held && p.flags & PART_RIGHT_HAND) a = held;         /* what you hold follows your hand at full headset speed */
+        else if (previous && t < 1) { auto it = previous->index.find((uint64_t)p.object << 32 | p.piece);
+            if (it != previous->index.end()) { const float *b = previous->parts[it->second].m; float d = 0, w = 0; for (int k = 3; k < 12; k += 4) d += (a[k] - b[k]) * (a[k] - b[k]); for (int k = 0; k < 3; k++) w += a[k] * b[k] + a[4 + k] * b[4 + k] + a[8 + k] * b[8 + k];
+                if (d < 700 * 700 && w > 1) { for (int k = 0; k < 12; k++) m[k] = b[k] + (a[k] - b[k]) * t; a = m; } } }
+        memcpy(o, a, 48); o[12] = (float)p.raise; o[13] = 0; o[14] = o[15] = 0; }
+    glBindTexture(GL_TEXTURE_2D, partTex); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); if (n) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, (n + 255) / 256, GL_RGBA, GL_FLOAT, matrices.data());
+    /* Effects: turn billboards and beams toward the viewer, far to near. */
+    V3 up{0, 1, 0}, view = normalize(fwd); struct Item { float d; int i; }; static std::vector<Item> order; order.clear(); static std::vector<FxVert> out, sub; out.clear(); sub.clear();
+    for (int i = 0; i < (int)c.effects.size(); i++) { V3 p{c.effects[i].p[0][0] * MM, c.effects[i].p[0][1] * MM, c.effects[i].p[0][2] * MM}; order.push_back({length(p - head), i}); }
+    std::sort(order.begin(), order.end(), [](const Item &a, const Item &b) { return a.d > b.d; });
+    float follow[12]; if (held) { const float *h = c.head.hand; for (int r = 0; r < 3; r++) { for (int k = 0; k < 3; k++) follow[r * 4 + k] = held[r * 4] * h[k * 4] + held[r * 4 + 1] * h[k * 4 + 1] + held[r * 4 + 2] * h[k * 4 + 2]; follow[r * 4 + 3] = held[r * 4 + 3] - (follow[r * 4] * h[3] + follow[r * 4 + 1] * h[7] + follow[r * 4 + 2] * h[11]); } }
+    for (auto &it : order) { const VrEffect &e = c.effects[it.i]; V3 p[4]; for (int k = 0; k < 4; k++) { const float *q = e.p[k]; p[k] = {q[0] * MM, q[1] * MM, q[2] * MM};
+            if (held && e.on_hand) p[k] = {(follow[0] * q[0] + follow[1] * q[1] + follow[2] * q[2] + follow[3]) * MM, (follow[4] * q[0] + follow[5] * q[1] + follow[6] * q[2] + follow[7]) * MM, (follow[8] * q[0] + follow[9] * q[1] + follow[10] * q[2] + follow[11]) * MM}; }
+        if (e.half_width > 0) { V3 along = normalize(p[1] - p[0]), side = normalize(cross(along, head - (p[0] + p[1]) * 0.5f)) * (std::max(e.half_width * MM, it.d * 0.0007f)); V3 a = p[0], b = p[1]; p[0] = a - side; p[1] = b - side; p[2] = a + side; p[3] = b + side; }
+        else if (e.size[0] != 0) { V3 to = normalize(head - p[0]); if (std::fabs(to.y) > 0.98f) to = view * -1; V3 right = normalize(cross(up, to)), u = cross(to, right), o = p[0]; float x0 = e.offset[0] * MM, y0 = e.offset[1] * MM, x1 = x0 + e.size[0] * MM, y1 = y0 + e.size[1] * MM;
+            p[0] = o + right * x0 - u * y0; p[1] = o + right * x1 - u * y0; p[2] = o + right * x0 - u * y1; p[3] = o + right * x1 - u * y1; }
+        bool blend = e.code & 2; int mode = e.textured ? e.tpage >> 5 & 3 : 0; auto &list = blend && mode == 2 ? sub : out; uint8_t fl = (e.textured ? 1 : 0) | (blend ? 2 : 0) | mode << 2;
+        for (int k : {0, 1, 2, 1, 3, 2}) list.push_back({p[k].x, p[k].y, p[k].z, e.uv[k][0], e.uv[k][1], e.rgb[k][0], e.rgb[k][1], e.rgb[k][2], fl, c.effectLayer[it.i]}); }
+    nFx = (int)out.size(); nFxSub = (int)sub.size(); glBindVertexArray(fxVao); glBindBuffer(GL_ARRAY_BUFFER, fxVbo); glBufferData(GL_ARRAY_BUFFER, (nFx + nFxSub) * sizeof(FxVert), nullptr, GL_STREAM_DRAW); glBufferSubData(GL_ARRAY_BUFFER, 0, nFx * sizeof(FxVert), out.data()); glBufferSubData(GL_ARRAY_BUFFER, nFx * sizeof(FxVert), nFxSub * sizeof(FxVert), sub.data()); glBindVertexArray(0);
+    return true; }
+
+void World::draw(const EyeView &v, float bright) {
+    M4 vp = v.proj * v.view; const float *m = v.view.m; V3 eye{-(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]), -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]), -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14])};
+    float fogRange = current ? current->head.fog_range : 0, fogStart = fogRange > 0 ? current->head.fog_start : 1e6f; glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE); glFrontFace(GL_CW); glCullFace(GL_BACK); glDisable(GL_BLEND);
+    auto use = [&](GLuint p) { glUseProgram(p); glUniformMatrix4fv(uloc(p, "u_viewProj"), 1, GL_FALSE, vp.m); glUniform1i(uloc(p, "u_pages"), 0); glUniform1f(uloc(p, "u_bright"), bright); glUniform3f(uloc(p, "u_eye"), eye.x, eye.y, eye.z); glUniform2f(uloc(p, "u_fog"), fogStart, fogRange > 0 ? 1 / fogRange : 0); glUniform1f(uloc(p, "u_time"), clockTime); glUniform1i(uloc(p, "u_smooth"), smooth ? 1 : 0); };
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_ARRAY, array); use(prog); glUniform1i(uloc(prog, "u_parts"), 1); glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, partTex); glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(vao); glEnable(GL_CULL_FACE); if (nOpaque) glDrawElements(GL_TRIANGLES, nOpaque, GL_UNSIGNED_INT, nullptr);
+    glDisable(GL_CULL_FACE); if (nTwoSided) glDrawElements(GL_TRIANGLES, nTwoSided, GL_UNSIGNED_INT, (void *)(size_t)(nOpaque * 4));
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); if (nBlended) glDrawElements(GL_TRIANGLES, nBlended, GL_UNSIGNED_INT, (void *)(size_t)((nOpaque + nTwoSided) * 4));
+    glDepthMask(GL_FALSE); use(fxProg); glBindVertexArray(fxVao); if (nFx) glDrawArrays(GL_TRIANGLES, 0, nFx);
+    if (nFxSub) { glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFunc(GL_ONE, GL_ONE); glDrawArrays(GL_TRIANGLES, nFx, nFxSub); glBlendEquation(GL_FUNC_ADD); }
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND); glBindVertexArray(0); }
+void World::drawHand(const EyeView &v, const M4 &model, float grip, float trigger, float thumb, bool left) {
+    M4 vp = v.proj * v.view; glUseProgram(handProg); glUniformMatrix4fv(uloc(handProg, "u_viewProj"), 1, GL_FALSE, vp.m); glUniformMatrix4fv(uloc(handProg, "u_model"), 1, GL_FALSE, model.m);
+    glUniform4f(uloc(handProg, "u_curl"), trigger, grip, thumb, 0); glUniform1f(uloc(handProg, "u_side"), left ? -1.f : 1.f); glUniform3f(uloc(handProg, "u_light"), handLight.x, handLight.y, handLight.z); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(handVao); glDrawArrays(GL_TRIANGLES, 0, handCount); glBindVertexArray(0); }
+void World::drawPanel(const EyeView &v, const M4 &model, const Panel &p) {
+    M4 vp = v.proj * v.view; glUseProgram(panelProg); glUniformMatrix4fv(uloc(panelProg, "u_viewProj"), 1, GL_FALSE, vp.m); glUniformMatrix4fv(uloc(panelProg, "u_model"), 1, GL_FALSE, model.m);
+    glUniform4f(uloc(panelProg, "u_uv"), p.u0, p.v0, p.u1, p.v1); glUniform3f(uloc(panelProg, "u_size"), p.w, p.h, p.curve); glUniform1f(uloc(panelProg, "u_alpha"), p.alpha); glUniform1i(uloc(panelProg, "u_opaque"), p.opaque); glUniform2f(uloc(panelProg, "u_texSize"), p.sharpW, p.sharpH); glUniform1i(uloc(panelProg, "u_tex"), 0); glUniform4f(uloc(panelProg, "u_dial"), p.dialX, p.dialY, p.dialR, 0); glUniform2f(uloc(panelProg, "u_turn"), std::cos(p.turn), std::sin(p.turn));
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, p.tex); glDisable(GL_CULL_FACE); if (p.opaque) { glEnable(GL_DEPTH_TEST); glDisable(GL_BLEND); } else { if (p.onTop) glDisable(GL_DEPTH_TEST); else glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+    glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 144); glBindVertexArray(0); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); }
+void World::drawTint(int mode, float r, float g, float b, float a) {   /* the PS1's four full-screen blend rules, plus plain darkening (mode 4) */
+    glUseProgram(tintProg); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); float k = mode == 0 ? 0.5f : mode == 3 ? 0.25f : 1;
+    if (mode == 0) { glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); a = 0.5f; } else if (mode == 2) { glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFunc(GL_ONE, GL_ONE); } else if (mode == 4) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_ONE, GL_ONE);
+    glUniform4f(uloc(tintProg, "u_c"), r * k, g * k, b * k, mode == 0 || mode == 4 ? a : 0); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glBlendEquation(GL_FUNC_ADD); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
+void World::drawRoom(const EyeView &v) { M4 vp = v.proj * v.view; glUseProgram(roomProg); glUniformMatrix4fv(uloc(roomProg, "u_viewProj"), 1, GL_FALSE, vp.m); glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); glBindVertexArray(0); }
+bool World::headBlocked(V3 from, V3 to) const {
+    if (!current) return false;
+    V3 d = to - from; if (length(d) < 0.02f) return false;
+    const auto &w = current->walls; for (size_t i = 0; i + 2 < w.size(); i += 3) { V3 e1 = w[i + 1] - w[i], e2 = w[i + 2] - w[i], h = cross(d, e2); float a = dot(e1, h); if (std::fabs(a) < 1e-9f) continue; float f = 1 / a; V3 s = from - w[i]; float u = f * dot(s, h); if (u < 0 || u > 1) continue; V3 q = cross(s, e1); float vv = f * dot(d, q); if (vv < 0 || u + vv > 1) continue; float t = f * dot(e2, q); if (t > 0 && t < 1) return true; }
+    return false; }

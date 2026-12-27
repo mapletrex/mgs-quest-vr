@@ -1,0 +1,33 @@
+name: Quest app shell
+# Builds the headset app WITHOUT any game part. The game part is added privately, from the player's side, and never uploaded here.
+on:
+  push:
+    branches: [arm64-port]
+    paths: ['port/quest/**', '.github/workflows/quest-app.yml', 'settings.gradle', 'build.gradle']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that no game part is in the repository
+        run: test ! -e port/quest/app/src/main/assets && ! git ls-files | grep -iE '\.(elf|bin|cue|img|iso|apk)$'
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - run: gradle :quest:assembleDebug --no-daemon 2>&1 | tee build.log
+        shell: bash -o pipefail {0}
+      - run: cp port/quest/app/build/outputs/apk/debug/*.apk snake-vr-shell.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: snake-vr-shell, path: snake-vr-shell.apk }
+      - name: Publish the shell and build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view quest-shell >/dev/null 2>&1 || gh release create quest-shell --prerelease --title "Quest app shell (not playable)" --notes "The headset app without any game part, used as a building block. It cannot play anything by itself and contains no game files." --target "$GITHUB_SHA"
+          [ -f snake-vr-shell.apk ] && gh release upload quest-shell snake-vr-shell.apk --clobber
+          tail -c 60000 build.log > shell-build-log.txt; echo "commit $GITHUB_SHA" >> shell-build-log.txt; gh release upload quest-shell shell-build-log.txt --clobber

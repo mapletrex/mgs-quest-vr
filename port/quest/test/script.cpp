@@ -8,7 +8,7 @@ static Rig rig; static Tracked t; static int tick; static double now() { return 
 static float ramp(int a, int b) { return clampf((tick - a) / float(b - a), 0, 1); }
 /* PLAY picks what the pretend player does; each starts at game tick 100. */
 static void player() {
-    if (!tick) { rig.settings.wristRadar = !getenv("NO_WRIST"); if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("LEFTY")) rig.settings.leftHanded = true; }
+    if (!tick) { rig.settings.wristRadar = !getenv("NO_WRIST"); if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("BIG")) rig.settings.bigScreen = true; if (getenv("LEFTY")) rig.settings.leftHanded = true; }
     const char *m = getenv("PLAY"); std::string play = m ? m : ""; float yaw = 0, pitch = -0.15f; V3 at{0.1f, 1.72f, 0.2f}; int k = tick - 100; int R = rig.main(), L = 1 - R; float side = R ? 1.f : -1.f;
     t = {}; t.headValid = t.handValid[0] = t.handValid[1] = true; V3 hand{0.18f * side, -0.22f, -0.42f};
     if (play == "walk") { at.z -= 1.0f * ramp(100, 160); at.x += 0.6f * ramp(170, 200); }              /* real steps */

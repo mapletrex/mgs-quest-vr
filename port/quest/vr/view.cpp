@@ -10,6 +10,8 @@ void Viewer::begin(double now, const Tracked &tracked) {
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
     change = std::max(0.f, change - dt / 0.35f);                            /* short dip to black when switching views */
     if (!placed && t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); panel = levelPose(t.head, 1.6f, 0.12f); placed = true; }
+    if (front && !menuShown && t.headValid) menuAt = levelPose(t.head, 1.15f, 0.1f);
+    menuShown = front != nullptr;
     /* The status panel drifts back in front of you only when you have clearly looked away from it. */
     Pose want = levelPose(t.head, 1.6f, 0.12f); float off = std::acos(clampf(dot(normalize(flatten(panel.p - t.head.p)), normalize(flatten(want.p - t.head.p))), -1, 1));
     if (off > 0.45f) following = true;
@@ -23,7 +25,8 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     EyeView stage{toMat(inverse(e)), projection(fov, 0.03f, 150)}; bool first = firstPerson(); int m = rig->main();
     if (first) { EyeView w{toMat(inverse(f.worldFromStage * e)), stage.proj}; world->draw(w, 1); }
     else { world->drawRoom(stage);
-        if (haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = 2.7f; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); } }
+        if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = 2.7f; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
+        if (gameRunning && hints && !front) { Panel p; p.tex = hints->tex; p.w = 1.9f; p.h = p.w * hints->h / hints->w; p.u1 = 1; p.v1 = 1; world->drawPanel(stage, toMat(theatre * Pose{{-0.13f, 0, 0, 0.9915f}, {0, -1.58f, 0.25f}}), p); } }
     for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawHand(stage, toMat(t.grip[i]), i == m && first ? std::max(t.squeeze[i], 0.75f) : t.squeeze[i], t.trigger[i], t.touch[i] || t.primary[i] ? 0.8f : 0.2f, i == 0);
     if (first && haveHud && hud.on) {
         bool menus = t.squeeze[0] > 0.5f || t.squeeze[1] > 0.5f; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
@@ -38,4 +41,7 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
                 world->drawPanel(stage, toMat(at), r); } }
         else part(0, 0, 320, 240); }
     uint32_t fade = gpu->fade.load(); if (first && fade) world->drawTint((int)(fade >> 24) - 1, (fade >> 16 & 255) / 255.f, (fade >> 8 & 255) / 255.f, (fade & 255) / 255.f, 1);
-    float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); }
+    if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.9f);
+    float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); 
+    if (front) { Panel p; p.tex = front->tex; p.w = 1.15f; p.h = p.w * front->h / front->w; p.u1 = p.v1 = 1; p.onTop = true; world->drawPanel(stage, toMat(menuAt), p);
+        for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawHand(stage, toMat(t.grip[i]), t.squeeze[i], t.trigger[i], 0.4f, i == 0); } }

@@ -105,7 +105,7 @@ bool SDL_AudioStreamDevicePaused(SDL_AudioStream *s) { return audio_paused; }
 bool SDL_PutAudioStreamData(SDL_AudioStream *s, const void *b, int n) { host_audio_put(b, n); return true; }
 int SDL_GetAudioStreamQueued(SDL_AudioStream *s) { return host_audio_queued(); }
 bool SDL_ClearAudioStream(SDL_AudioStream *s) { host_audio_clear(); return true; }
-bool SDL_SetAudioStreamFrequencyRatio(SDL_AudioStream *s, float r) { return true; }
+bool SDL_SetAudioStreamFrequencyRatio(SDL_AudioStream *s, float r) { host_audio_ratio((unsigned)(r * 65536)); return true; }
 /* rectangles and pictures */
 bool SDL_GetRectIntersection(const SDL_Rect *a, const SDL_Rect *b, SDL_Rect *r) {
     int x0 = SDL_max(a->x, b->x), y0 = SDL_max(a->y, b->y), x1 = SDL_min(a->x + a->w, b->x + b->w), y1 = SDL_min(a->y + a->h, b->y + b->h);

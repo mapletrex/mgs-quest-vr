@@ -1,0 +1,98 @@
+/* The game thread: finds the discs, loads the game image, runs it, and answers its calls. Also sound. */
+#include "app.h"
+#include "../../../../host/image.h"
+#include "../../../../host_api.h"
+#include "../../../../vr/discs.h"
+#include <aaudio/AAudio.h>
+#include <android/log.h>
+#include <condition_variable>
+#include <csignal>
+#include <ctime>
+#include <fcntl.h>
+#include <pthread.h>
+#include <cstdarg>
+#include <sys/stat.h>
+#include <thread>
+#include <ucontext.h>
+#include <unistd.h>
+Shared shared; static FILE *logFile; static std::mutex logLock;
+void vrLog(const char *f, ...) { char b[1000]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); __android_log_print(ANDROID_LOG_INFO, "snakevr", "%s", b); std::lock_guard<std::mutex> g(logLock); if (logFile) { fprintf(logFile, "%s\n", b); fflush(logFile); } }
+static uint64_t mono() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
+double appNow() { return mono() / 1e9; }
+
+/* --- pausing: the game's clock stops too, so it does not try to catch up afterwards --- */
+static std::mutex pauseLock; static std::condition_variable pauseGo; static uint64_t pausedAt = mono(), pausedFor = 0; static AAudioStream *stream; static std::atomic<bool> soundOn{false};
+void setPaused(bool p) {
+    std::lock_guard<std::mutex> g(pauseLock); if (p == shared.paused) return;
+    if (p) pausedAt = mono(); else { pausedFor += mono() - pausedAt; pausedAt = 0; }
+    shared.paused = p; pauseGo.notify_all(); }
+static void waitWhilePaused() { if (!shared.paused) return; std::unique_lock<std::mutex> g(pauseLock); pauseGo.wait(g, [] { return !shared.paused; }); }
+extern "C" uint64_t host_now_ns(void) { std::lock_guard<std::mutex> g(pauseLock); return (pausedAt ? pausedAt : mono()) - pausedFor; }
+extern "C" void host_sleep_us(unsigned us) { waitWhilePaused(); usleep(us); }
+
+/* --- sound: a ring buffer the headset's audio thread drains, resampled slightly to stay in step --- */
+static const unsigned RING = 1 << 15; static int16_t ring[RING][2]; static std::atomic<uint32_t> wr{0}, rd{0}; static std::atomic<unsigned> ratio{65536}; static float frac = 0, level = 0; static int16_t held[2];
+static aaudio_data_callback_result_t soundOut(AAudioStream *, void *, void *data, int32_t n) {
+    int16_t *o = (int16_t *)data; uint32_t r = rd.load(std::memory_order_relaxed), w = wr.load(std::memory_order_acquire); float step = ratio / 65536.f; bool play = soundOn && !shared.paused;
+    for (int i = 0; i < n; i++) {
+        bool have = play && (int32_t)(w - r) > 2; level += ((have ? 1.f : 0.f) - level) * 0.01f;               /* fade instead of clicking */
+        if (have) { const int16_t *a = ring[r % RING], *b = ring[(r + 1) % RING]; for (int c = 0; c < 2; c++) held[c] = (int16_t)(a[c] + (b[c] - a[c]) * frac); frac += step; while (frac >= 1) { frac -= 1; r++; } }
+        o[i * 2] = (int16_t)(held[0] * level); o[i * 2 + 1] = (int16_t)(held[1] * level); }
+    rd.store(r, std::memory_order_release); return AAUDIO_CALLBACK_RESULT_CONTINUE; }
+static void openSound();
+static void soundLost(AAudioStream *s, void *, aaudio_result_t) { std::thread([s] { AAudioStream_close(s); openSound(); }).detach(); }
+static void openSound() {
+    AAudioStreamBuilder *b; if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY); AAudioStreamBuilder_setSampleRate(b, 44100); AAudioStreamBuilder_setChannelCount(b, 2); AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16); AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setDataCallback(b, soundOut, nullptr); AAudioStreamBuilder_setErrorCallback(b, soundLost, nullptr); aaudio_result_t e = AAudioStreamBuilder_openStream(b, &stream); AAudioStreamBuilder_delete(b);
+    if (e != AAUDIO_OK) { vrLog("sound: %s", AAudio_convertResultToText(e)); return; }
+    AAudioStream_setBufferSizeInFrames(stream, AAudioStream_getFramesPerBurst(stream) * 3); AAudioStream_requestStart(stream); }
+extern "C" {
+void host_audio_put(const void *s, unsigned bytes) { const int16_t *p = (const int16_t *)s; uint32_t w = wr, n = bytes / 4; if (w - rd > RING - n) return; for (uint32_t i = 0; i < n; i++) { ring[(w + i) % RING][0] = p[i * 2]; ring[(w + i) % RING][1] = p[i * 2 + 1]; } wr.store(w + n, std::memory_order_release); }
+int host_audio_queued(void) { return (int)(wr - rd) * 4; }
+void host_audio_pause(int p) { soundOn = !p; }
+void host_audio_clear(void) { bool on = soundOn; soundOn = false; usleep(4000); rd.store(wr); soundOn = on; }
+void host_audio_ratio(unsigned r) { ratio = r; }
+
+/* --- everything else the game asks for --- */
+int host_write(int fd, const void *b, unsigned n) {
+    if (fd != 1 && fd != 2) return (int)write(fd, b, n);
+    static char line[1000]; static unsigned used = 0; for (unsigned i = 0; i < n; i++) { char c = ((const char *)b)[i]; if (c == '\n' || used == sizeof line - 1) { line[used] = 0; if (used) vrLog("| %s", line); used = 0; } if (c != '\n') line[used++] = c; }
+    return (int)n; }
+void host_exit(int code) { vrLog("game ended with code %d", code); if (stream) soundOn = false; shared.say(Stage::Stopped, code == 0 ? "The game has ended.\n\nStart the app again to play on." : "The game stopped because of a problem.\nDetails are in the file\n" + shared.home + "/log.txt"); for (;;) sleep(1000); }
+void host_present(const void *c, unsigned n) { waitWhilePaused(); shared.gpu.commands(c, n); }
+unsigned host_reply(unsigned op, void *r, unsigned n) { return shared.gpu.reply(op, r, n, 0); }
+void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); if (port) return; shared.rig.pad(*o); }
+void host_rumble(unsigned, unsigned lo, unsigned hi) { shared.rumble = std::max(lo * 1.0f, hi * 0.7f) / 65535.f; }
+void host_vr_input(VrInput *o) { shared.rig.input(*o); }
+void host_vr_scene(const VrScene *s) { double now = appNow(); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); }
+}
+
+static struct sigaction oldAction[NSIG];
+static void crashed(int s, siginfo_t *i, void *u) {
+    ucontext_t *c = (ucontext_t *)u; uint64_t pc = c->uc_mcontext.pc, lr = c->uc_mcontext.regs[30], fp = c->uc_mcontext.regs[29]; char b[400]; int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND);
+    auto put = [&](int n) { if (fd >= 0 && write(fd, b, std::min<int>(n, sizeof b)) < 0) {} __android_log_write(ANDROID_LOG_ERROR, "snakevr", b); };
+    put(snprintf(b, sizeof b, "CRASH signal %d at address %p, code %llx %s, from %llx %s\n", s, i->si_addr, (unsigned long long)pc, pc >> 32 ? "" : image_where((uint32_t)pc), (unsigned long long)lr, lr >> 32 ? "" : image_where((uint32_t)lr)));
+    for (int k = 0; k < 12 && fp >= image_base() - 0x800000u && fp < image_base(); k++) { uint64_t *f = (uint64_t *)fp; put(snprintf(b, sizeof b, "  %llx %s\n", (unsigned long long)f[1], f[1] >> 32 ? "" : image_where((uint32_t)f[1]))); if (f[0] <= fp) break; fp = f[0]; }
+    if (fd >= 0) close(fd);
+    sigaction(s, &oldAction[s], nullptr); }
+struct Start { EGLDisplay d; EGLContext c; EGLSurface s; std::vector<std::string> folders; };
+static void *gameThread(void *p) {
+    Start *st = (Start *)p; pthread_setname_np(pthread_self(), "game"); static char alt[65536]; stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt; sigaltstack(&ss, nullptr);
+    struct sigaction sa{}; sa.sa_sigaction = crashed; sa.sa_flags = SA_SIGINFO | SA_ONSTACK; for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, &oldAction[s]);
+    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.2 started");
+    if (!eglMakeCurrent(st->d, st->s, st->s, st->c)) { shared.say(Stage::Stopped, "Could not set up graphics for the game."); return nullptr; }
+    if (shared.image.empty()) { shared.say(Stage::NoGame, "This is the public build of the app.\nIt has no game part, so there is\nnothing to play in it."); return nullptr; }
+    DiscSet discs;
+    for (;;) { shared.say(Stage::Searching, "Looking for your discs..."); discs = findDiscs(st->folders, shared.home, [](const std::string &m) { shared.say(Stage::Searching, m); });
+        for (auto &n : discs.notes) vrLog("disc: %s", n.c_str());
+        if (!discs.cue[0].empty()) break;
+        std::string m = "Disc 1 was not found.\n\nPut these files in the headset's Download folder,\nunpacked or as a .zip:\n   Disc 1 .bin   (SLPM-86247)\n   Disc 2 .bin   (SLPM-86248)\n"; for (auto &n : discs.notes) m += "\n" + n; m += "\n\nPress A to look again.";
+        shared.startTap = false; shared.say(Stage::NoDiscs, m); while (!shared.startTap) usleep(100000); }
+    if (image_load(shared.image.data(), (long)shared.image.size())) { vrLog("load: %s", image_error); shared.say(Stage::Stopped, std::string("The game part could not be loaded:\n") + image_error); return nullptr; }
+    std::vector<unsigned char>().swap(shared.image); vrLog("game part at %08x", image_base());
+    std::string saves = shared.home + "/saves"; mkdir(saves.c_str(), 0755); if (chdir(saves.c_str())) vrLog("cannot use %s", saves.c_str());
+    openSound(); shared.world.initShared(); shared.gpu.init(); shared.say(Stage::Running, "");
+    char *s = image_scratch(); const std::string arg[3] = {discs.cue[0], discs.cue[1], "title"}; uint32_t at[3]; for (int i = 0; i < 3; i++) { strcpy(s, arg[i].c_str()); at[i] = LOW(s); s += arg[i].size() + 1; }
+    int r = (int)image_call(image_symbol("quest_main"), at[0], at[1], at[2], 0); host_exit(r); return nullptr; }
+void startGame(EGLDisplay d, EGLContext c, EGLSurface s, std::vector<std::string> folders) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 2 << 20); pthread_create(&t, &a, gameThread, new Start{d, c, s, std::move(folders)}); }

@@ -22,6 +22,7 @@ public:
     void drawHand(const EyeView &v, const M4 &model, float grip, float trigger, float thumb, bool left);
     void drawPanel(const EyeView &v, const M4 &model, const Panel &p);
     void drawTint(int mode, float r, float g, float b, float a);
+    void drawVignette(const EyeView &v, float amount);
     void drawRoom(const EyeView &v);
     bool headBlocked(V3 from, V3 to) const;                                /* is there a wall between two points? (metres) */
     unsigned layersUsed = 0, decodes = 0; bool smooth = true;
@@ -32,7 +33,7 @@ private:
     struct Layer { uint32_t key = ~0u, used = 0; uint64_t rev = ~0ull; };
     int layerFor(uint16_t tpage, uint16_t clut, bool stp, Gpu2D &gpu); void decode(int layer, uint16_t tpage, uint16_t clut, bool stp, Gpu2D &gpu);
     std::shared_ptr<Frame> pending, previous, current, uploaded; std::mutex lock; GLsync fence = nullptr;
-    GLuint array = 0, prog = 0, fxProg = 0, handProg = 0, panelProg = 0, tintProg = 0, roomProg = 0, vao = 0, vbo = 0, ibo = 0, fxVao = 0, fxVbo = 0, handVao = 0, handVbo = 0, quadVao = 0, partTex = 0;
+    GLuint array = 0, prog = 0, fxProg = 0, handProg = 0, panelProg = 0, tintProg = 0, vignetteProg = 0, roomProg = 0, vao = 0, vbo = 0, ibo = 0, fxVao = 0, fxVbo = 0, handVao = 0, handVbo = 0, quadVao = 0, partTex = 0;
     Layer layers[LAYERS]; std::unordered_map<uint32_t, int> lookup; uint32_t clock = 0; std::vector<uint32_t> page; int handCount = 0;
     int nOpaque = 0, nTwoSided = 0, nBlended = 0, nFx = 0, nFxSub = 0; std::vector<float> matrices; V3 handLight{1, 1, 1}; double lastBegin = 0; float clockTime = 0;
 };

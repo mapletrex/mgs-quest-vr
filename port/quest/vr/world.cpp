@@ -46,6 +46,8 @@ void main() { vec2 uv = v_uv; float edge = 1.0;
     vec4 c = texture(u_tex, uv); if (u_dial.z > 0.0) { c = vec4(0.01, 0.05, 0.045, 0.8) * (1.0 - c.a) + c; c = mix(vec4(0.1, 0.45, 0.38, 1.0), c, edge); } o = u_opaque != 0 ? vec4(c.rgb, 1.0) : c * u_alpha; })";
 static const char *VS_TINT = R"(void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); })";
 static const char *FS_TINT = R"(uniform vec4 u_c; layout(location=0) out vec4 o; void main() { o = u_c; })";
+static const char *VS_VIGNETTE = R"(uniform vec4 u_lens; out vec2 v_t; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); v_t = p * u_lens.xy + u_lens.zw; gl_Position = vec4(p, 0.0, 1.0); })";
+static const char *FS_VIGNETTE = R"(in vec2 v_t; uniform float u_a; layout(location=0) out vec4 o; void main() { o = vec4(0.0, 0.0, 0.0, smoothstep(0.55, 1.0, length(v_t)) * u_a); })";
 static const char *VS_ROOM = R"(uniform mat4 u_viewProj; out vec2 v_p; void main() { vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; v_p = q * 12.0; gl_Position = u_viewProj * vec4(q.x * 12.0, 0.0, q.y * 12.0, 1.0); })";
 static const char *FS_ROOM = R"(in vec2 v_p; layout(location=0) out vec4 o; void main() { vec2 g = abs(fract(v_p) - 0.5) / fwidth(v_p); float l = 1.0 - min(min(0.5 / fwidth(v_p.x) - g.x, 0.5 / fwidth(v_p.y) - g.y), 1.0), d = length(v_p); o = vec4(mix(vec3(0.008, 0.012, 0.012), vec3(0.03, 0.10, 0.08), clamp(l, 0.0, 1.0)) * clamp(1.0 - d / 11.0, 0.0, 1.0), 1.0); })";
 
@@ -60,7 +62,7 @@ void World::initShared() {
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4); glGetError(); page.resize(PAGE * PAGE); }
 void World::initRender() {
-    prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); roomProg = makeProgram(VS_ROOM, FS_ROOM);
+    prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); vignetteProg = makeProgram(VS_VIGNETTE, FS_VIGNETTE); roomProg = makeProgram(VS_ROOM, FS_ROOM);
     handProg = makeProgram(VS_HAND, "in vec3 v_c; layout(location=0) out vec4 o; void main() { o = vec4(v_c, 1.0); }");
     partTex = makeTexture(1024, 16, GL_RGBA32F, GL_NEAREST); matrices.assign(1024 * 16 * 4, 0);
     glGenVertexArrays(1, &vao); glBindVertexArray(vao); glGenBuffers(1, &vbo); glGenBuffers(1, &ibo); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
@@ -187,6 +189,9 @@ void World::drawTint(int mode, float r, float g, float b, float a) {   /* the PS
     glUseProgram(tintProg); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); float k = mode == 0 ? 0.5f : mode == 3 ? 0.25f : 1;
     if (mode == 0) { glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); a = 0.5f; } else if (mode == 2) { glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFunc(GL_ONE, GL_ONE); } else if (mode == 4) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_ONE, GL_ONE);
     glUniform4f(uloc(tintProg, "u_c"), r * k, g * k, b * k, mode == 0 || mode == 4 ? a : 0); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glBlendEquation(GL_FUNC_ADD); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
+void World::drawVignette(const EyeView &v, float amount) {
+    glUseProgram(vignetteProg); const float *p = v.proj.m; glUniform4f(uloc(vignetteProg, "u_lens"), 1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]); glUniform1f(uloc(vignetteProg, "u_a"), amount);
+    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
 void World::drawRoom(const EyeView &v) { M4 vp = v.proj * v.view; glUseProgram(roomProg); glUniformMatrix4fv(uloc(roomProg, "u_viewProj"), 1, GL_FALSE, vp.m); glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); glBindVertexArray(0); }
 bool World::headBlocked(V3 from, V3 to) const {
     if (!current) return false;

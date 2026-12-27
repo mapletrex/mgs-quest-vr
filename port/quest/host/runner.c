@@ -44,13 +44,14 @@ void host_audio_put(const void *s, unsigned n) { audio_bytes += n; }
 int host_audio_queued(void) { return 0; }
 void host_audio_pause(int p) {}
 void host_audio_clear(void) {}
+void host_audio_ratio(unsigned r) {}
 void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); o->connected = port == 0; if (port == 0) script_pad(o); }
 void host_rumble(unsigned p, unsigned a, unsigned b) {}
 static void Crash(int s, siginfo_t *i, void *u) {
     ucontext_t *c = u; uint32_t pc = (uint32_t)c->uc_mcontext.pc, lr = (uint32_t)c->uc_mcontext.regs[30];
     printf("\nCRASH signal %d, address %p\n  at   %08x %s\n", s, i->si_addr, pc, image_where(pc)); printf("  from %08x %s\n", lr, image_where(lr));
     uint32_t fp = (uint32_t)c->uc_mcontext.regs[29];
-    for (int k = 0; k < 10 && fp >= 0x1F000000u && fp < 0x3C000000u; k++) { uint64_t *f = GP(uint64_t, fp); printf("       %08x %s\n", (uint32_t)f[1], image_where((uint32_t)f[1])); if ((uint32_t)f[0] <= fp) break; fp = (uint32_t)f[0]; }
+    for (int k = 0; k < 10 && fp >= image_base() - 0x800000u && fp < image_base(); k++) { uint64_t *f = GP(uint64_t, fp); printf("       %08x %s\n", (uint32_t)f[1], image_where((uint32_t)f[1])); if ((uint32_t)f[0] <= fp) break; fp = (uint32_t)f[0]; }
     Summary("crashed"); _exit(3); }
 int main(int argc, char **argv) {
     if (argc < 4) { puts("usage: runner game.elf disc1.cue disc2.cue|- [stage] [frames]"); return 2; }

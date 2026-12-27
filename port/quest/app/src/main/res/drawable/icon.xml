@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An original mark: a radar dial with a sweep. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#06201B" android:pathData="M0,0h96v96h-96z" />
+    <path android:fillColor="#1F7F68" android:pathData="M48,48L48,12A36,36 0,0 1,79 30z" />
+    <path android:strokeColor="#4FE8BE" android:strokeWidth="3" android:pathData="M48,12a36,36 0,1 1,-0.1 0z" />
+    <path android:strokeColor="#2C9A80" android:strokeWidth="2" android:pathData="M48,30a18,18 0,1 1,-0.1 0z" />
+    <path android:fillColor="#EFFFFA" android:pathData="M48,44a4,4 0,1 1,-0.1 0z" />
+    <path android:fillColor="#FF5A4A" android:pathData="M64,33a3,3 0,1 1,-0.1 0z" />
+</vector>

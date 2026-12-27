@@ -26,6 +26,7 @@ void host_audio_put(const void *samples, unsigned bytes);                 /* 44.
 int host_audio_queued(void);
 void host_audio_pause(int paused);
 void host_audio_clear(void);
+void host_audio_ratio(unsigned r);                                        /* playback speed, 65536 = normal */
 void host_pad(unsigned port, HostPad *out);
 void host_rumble(unsigned port, unsigned low, unsigned high);
 #ifdef __cplusplus

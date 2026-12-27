@@ -1,0 +1,18 @@
+/* The options panel (hold the left Menu button) and where options are kept. */
+#pragma once
+#include "rig.h"
+#include "text.h"
+#include <functional>
+#include <string>
+struct Settings : RigSettings { bool vignette = true, buttonHints = true; };
+bool loadSettings(Settings &s, const std::string &file); void saveSettings(const Settings &s, const std::string &file);
+class Menu {
+public:
+    bool open = false; std::function<void()> onRecenter, onQuit;
+    /* Returns true when an option changed. Call once per headset frame, also while closed (it watches the Menu button). */
+    bool update(const Tracked &t, Settings &s, double now);
+    bool menuTap();                                            /* a short press of Menu: pass it to the game as Start */
+    void draw(TextPanel &p, const Settings &s);
+    bool dirty = true;                                         /* needs drawing again */
+private:
+    int row = 0, tapFrames = 0; double pressed = -1, repeat = 0; bool held = false, ate = false, select = true, back = true; };

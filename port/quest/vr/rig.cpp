@@ -7,7 +7,7 @@ static V3 flat(V3 v) { return {v.x, 0, v.z}; }
 Pose Rig::worldFrom(double now) const {
     float k = 1; if (b.time > a.time) k = clampf(float((now - b.time) / clampf(float(b.time - a.time), 0.012f, 0.1f)), 0, 1);
     V3 snake = lerp(a.snake, b.snake, k), anchor = lerp(a.anchor, b.anchor, k); Quat q = yawQuat(yaw);
-    return {q, snake + V3{0, lift + extra, 0} - rotate(q, flat(anchor))}; }
+    return {q, snake + V3{0, lift + extra + settings.heightOffset, 0} - rotate(q, flat(anchor))}; }
 void Rig::align(const VrScene &s) {                /* face the way Snake faces, standing exactly where he stands */
     yaw = wrapPi(fromGameAngle(s.facing) - headHeading()); standing = clampf(t.head.p.y, 0.6f, 2.2f); slowEye = standing;
     extra = standing < 1.3f ? settings.seatedEye - standing : 0;                    /* playing seated */
@@ -33,23 +33,24 @@ void Rig::sample(const Tracked &n, double now) {
         if (turn != 0) { V3 h = flat(t.head.p); float before = yaw; yaw = wrapPi(yaw + turn);      /* turn around your head, not the room's centre */
             for (Key *k : {&a, &b}) k->anchor = h - rotate(yawQuat(before - yaw), h - k->anchor); }
         slowEye += (t.head.p.y - slowEye) * clampf(dt / 0.6f, 0, 1);
-        float target = 0, eye = slowEye + extra; if (last.stance == VR_SQUAT) target = eye > 1.15f ? 1.02f - eye : 0; else if (last.stance == VR_GROUND || last.flags & VR_INTRUDE) target = (last.flags & VR_INTRUDE ? 0.30f : 0.42f) - eye;
+        float target = 0, eye = slowEye + extra + settings.heightOffset; if (last.stance == VR_SQUAT) target = eye > 1.15f ? 1.02f - eye : 0; else if (last.stance == VR_GROUND || last.flags & VR_INTRUDE) target = (last.flags & VR_INTRUDE ? 0.30f : 0.42f) - eye;
         if (last.flags & VR_BOX) target = std::min(target, 0.85f - eye);
         lift += (std::min(target, 0.f) - lift) * clampf(dt / 0.14f, 0, 1); }
+    { int l = 1 - main(); float go = 0; if (fp && !(last.flags & VR_PAD_OFF)) { if (t.squeeze[l] <= 0.5f) go = std::sqrt(t.stickX[l] * t.stickX[l] + t.stickY[l] * t.stickY[l]); if (!settings.snapTurn && t.squeeze[1 - l] <= 0.5f) go = std::max(go, std::fabs(t.stickX[1 - l])); } motion += ((go > 0.3f ? 1.f : 0.f) - motion) * clampf(dt / 0.15f, 0, 1); }
     int m = main(); V3 v = rotate(yawQuat(yaw), t.velocity[m]); if (length(v) > length(throwBest) || throwAge++ > 9) { throwBest = v; throwAge = 0; } }
 void Rig::heldMatrix(const Pose &w, float *o) const {
-    int m = main(); Quat q = w.q * t.aim[m].q; V3 r = rotate(q, {1, 0, 0}), u = rotate(q, {0, 1, 0}), back = rotate(q, {0, 0, 1}), p = w * t.grip[m].p;
+    int m = main(); float tilt = settings.weaponPitch * 0.0087266f; Quat q = w.q * t.aim[m].q * Quat{std::sin(tilt), 0, 0, std::cos(tilt)}; V3 r = rotate(q, {1, 0, 0}), u = rotate(q, {0, 1, 0}), back = rotate(q, {0, 0, 1}), p = w * t.grip[m].p + back * 0.075f + u * 0.012f;       /* the bone's origin is the wrist, just behind your palm */
     /* The game's hand bone: barrel along -Y, sights toward +Z. */
     V3 c[3] = {r * -1, back, u}; for (int i = 0; i < 3; i++) { o[i] = c[i].x; o[4 + i] = c[i].y; o[8 + i] = c[i].z; }
     o[3] = p.x * 1000; o[7] = p.y * 1000; o[11] = p.z * 1000; }
 RigFrame Rig::frame(double now) {
-    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.worldFromStage = worldFrom(now);
+    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.motion = motion; f.worldFromStage = worldFrom(now);
     f.heldValid = f.firstPerson && t.handValid[main()]; if (f.heldValid) heldMatrix(f.worldFromStage, f.held);
     V3 head = f.worldFromStage * t.head.p; float k = 1; if (b.time > a.time) k = clampf(float((now - b.time) / clampf(float(b.time - a.time), 0.012f, 0.1f)), 0, 1);
     f.body = lerp(a.snake, b.snake, k); f.body.y = head.y; f.outside = length(flat(head - f.body)); return f; }
 void Rig::input(VrInput &o) {
-    std::lock_guard<std::mutex> g(lock); memset(&o, 0, sizeof o); o.enabled = t.headValid; o.move = o.body = -1; if (gameplay()) compute(held_);
-    if (!t.headValid) return;
+    std::lock_guard<std::mutex> g(lock); memset(&o, 0, sizeof o); o.enabled = t.headValid && !settings.bigScreen; o.move = o.body = -1; if (gameplay()) compute(held_);
+    if (!o.enabled) return;
     int m = main(), f = 1 - m; float head = wrapPi(headHeading() + yaw); V3 aim = rotate(t.aim[m].q, {0, 0, -1});
     float sx = t.stickX[f], sy = t.stickY[f]; if (t.squeeze[f] <= 0.5f && sx * sx + sy * sy > 0.09f) o.move = toGameAngle(head - std::atan2(sx, sy));
     bool aiming = (last.flags & VR_AIMING) && t.handValid[m]; o.body = toGameAngle(aiming ? headingOf(aim) + yaw : head);
@@ -88,7 +89,7 @@ void Rig::compute(HostPad &o) {
     memset(&o, 0, sizeof o); o.connected = 1; buttons = 0; int m = main(), f = 1 - m; auto axis = [](float v) { return (int16_t)(clampf(v, -1, 1) * 32767); };
     bool gameplay = this->gameplay(); float lx = t.stickX[f], ly = t.stickY[f], rx = t.stickX[m], ry = t.stickY[m];
     auto dirs = [&](float x, float y) { if (y > 0.5f) buttons |= UP; if (y < -0.5f) buttons |= DOWN; if (x < -0.5f) buttons |= LEFT; if (x > 0.5f) buttons |= RIGHT; };
-    if (t.menu) buttons |= START;
+    if (t.menu || start) buttons |= START;
     if (gameplay) {
         weapons(true); if (t.primary[m]) buttons |= CIRCLE; if (t.secondary[m]) buttons |= CROSS; if (t.primary[f]) buttons |= TRIANGLE; if (t.secondary[f]) buttons |= SELECT; if (t.stickClick[f]) buttons |= L1; if (t.stickClick[m]) buttons |= R1;
         bool items = t.squeeze[f] > 0.5f, arms = t.squeeze[m] > 0.5f; if (items) { o.axis[4] = 32767; dirs(lx, ly); lx = ly = 0; } if (arms) { o.axis[5] = 32767; dirs(rx, ry); if (std::fabs(rx) > 0.5f || std::fabs(ry) > 0.5f) lx = ly = 0; }

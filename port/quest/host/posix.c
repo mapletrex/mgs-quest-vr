@@ -20,5 +20,7 @@ int host_list(const char *p, char *out, unsigned cap) {
     closedir(d); return n; }
 int host_mkdir(const char *p) { return mkdir(p, 0755); }
 int host_remove(const char *p) { return remove(p); }
+#ifndef HOST_APP                                                        /* the app has its own clock, which stops while paused */
 uint64_t host_now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 void host_sleep_us(unsigned us) { struct timespec t = {us / 1000000, us % 1000000 * 1000}; nanosleep(&t, 0); }
+#endif

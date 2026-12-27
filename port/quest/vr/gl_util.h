@@ -6,17 +6,18 @@
 #include <string>
 #include <unordered_map>
 void vrLog(const char *fmt, ...);
-inline GLuint compileStage(GLenum type, const std::string &body, const char *extension = "") {
+inline GLuint compileStage(GLenum type, const std::string &body, const char *extension = "", bool mayFail = false) {
     std::string src = std::string("#version 320 es\n") + extension + "precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray;\n" + body;
     const char *p = src.c_str(); GLuint s = glCreateShader(type); glShaderSource(s, 1, &p, nullptr); glCompileShader(s);
     GLint ok = 0; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) { char log[2000]; glGetShaderInfoLog(s, sizeof log, nullptr, log); vrLog("shader error: %s", log); abort(); }
+    if (!ok) { char log[2000]; glGetShaderInfoLog(s, sizeof log, nullptr, log); vrLog("shader error: %s", log); if (!mayFail) abort(); glDeleteShader(s); return 0; }
     return s; }
-inline GLuint makeProgram(const std::string &vs, const std::string &fs, const char *extension = "") {
-    GLuint p = glCreateProgram(), a = compileStage(GL_VERTEX_SHADER, vs), b = compileStage(GL_FRAGMENT_SHADER, fs, extension);
+inline GLuint makeProgram(const std::string &vs, const std::string &fs, const char *extension = "", bool mayFail = false) {
+    GLuint b = compileStage(GL_FRAGMENT_SHADER, fs, extension, mayFail); if (!b) return 0;
+    GLuint p = glCreateProgram(), a = compileStage(GL_VERTEX_SHADER, vs);
     glAttachShader(p, a); glAttachShader(p, b); glLinkProgram(p); glDeleteShader(a); glDeleteShader(b);
     GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) { char log[2000]; glGetProgramInfoLog(p, sizeof log, nullptr, log); vrLog("link error: %s", log); abort(); }
+    if (!ok) { char log[2000]; glGetProgramInfoLog(p, sizeof log, nullptr, log); vrLog("link error: %s", log); if (!mayFail) abort(); glDeleteProgram(p); return 0; }
     return p; }
 inline GLuint makeTexture(int w, int h, GLenum fmt, GLenum filter) {
     GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexStorage2D(GL_TEXTURE_2D, 1, fmt, w, h);

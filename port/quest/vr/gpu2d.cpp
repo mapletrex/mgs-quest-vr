@@ -58,7 +58,8 @@ void Gpu2D::init() {
     for (auto &p : hud.p) p.tex = makeTexture(HUD_W, HUD_H, GL_RGBA8, GL_LINEAR);
     /* Headset GPUs can read the pixel they are about to replace. Without that, a copy of video memory is kept up to date instead. */
     const char *ext = (const char *)glGetString(GL_EXTENSIONS); fetch = ext && strstr(ext, "GL_EXT_shader_framebuffer_fetch") && !getenv("VR_NO_FETCH");
-    prog = makeProgram(VS, std::string(fetch ? "#define OUT inout\n#define DEST o_color\n" : "#define OUT out\n#define DEST texelFetch(u_vram, ivec2(gl_FragCoord.xy), 0)\n") + FS_COMMON + FS_VRAM, fetch ? "#extension GL_EXT_shader_framebuffer_fetch : require\n" : "");
+    if (fetch) { prog = makeProgram(VS, std::string("#define OUT inout\n#define DEST o_color\n") + FS_COMMON + FS_VRAM, "#extension GL_EXT_shader_framebuffer_fetch : require\n", true); fetch = prog != 0; }
+    if (!prog) prog = makeProgram(VS, std::string("#define OUT out\n#define DEST texelFetch(u_vram, ivec2(gl_FragCoord.xy), 0)\n") + FS_COMMON + FS_VRAM);
     hudProg = makeProgram(VS, std::string("#define OUT out\n") + FS_COMMON + FS_HUD);
     glGenVertexArrays(1, &vao); glBindVertexArray(vao); glGenBuffers(1, &vbo); glGenBuffers(1, &ibo); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
     for (int i = 0; i < 4; i++) glEnableVertexAttribArray(i);

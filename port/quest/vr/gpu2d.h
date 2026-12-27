@@ -26,7 +26,7 @@ private:
     bool latest(Ring &r, std::atomic<int> &n, Picture &out);
     void draw(const uint8_t *p, unsigned size); void upload(const uint8_t *p, unsigned size); void move(const int32_t *r); void clear(const int32_t *r); void frame(const uint32_t *f);
     void sync(int x, int y, int w, int h); void dirty(int x, int y, int w, int h); void touched(int x, int y, int w, int h);
-    GLuint vram = 0, vramFbo = 0, copy = 0, copyFbo = 0, prog = 0, hudProg = 0, blit = 0, vao = 0, vbo = 0, ibo = 0; Ring screen, hud; GLuint hudWork = 0, hudFbo = 0, tmpFbo = 0;
+    GLuint vram = 0, vramFbo = 0, copy = 0, copyFbo = 0, prog = 0, hudProg = 0, vao = 0, vbo = 0, ibo = 0; Ring screen, hud; GLuint hudWork = 0, hudFbo = 0, tmpFbo = 0;
     std::atomic<int> screenNew{-1}, hudNew{-1}; std::mutex lock; int layer = 3; bool hudDrawn = false, fetch = false; uint32_t fadeNow = 0;
     int dx0 = W, dy0 = H, dx1 = 0, dy1 = 0; std::vector<uint8_t> replies;
 };

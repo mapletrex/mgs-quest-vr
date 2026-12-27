@@ -58,6 +58,8 @@ static void Radar(void) {                                  /* background, a mark
     for (int i = 0; i < 4; i++) addPrim(ot, &b[i]);
     MgsRadarPresent((MgsRadarFrame){.active = 1, .mode = MGS_RADAR_MAP}); }
 static DG_OBJS *gun;
+extern void s12c_800D497C(int, int), FogSortChanl_800D4E98(DG_CHANL *, int), FogBoundChanl_800D5500(DG_CHANL *, int), FogTransChanl_800D63B0(DG_CHANL *, int), FogShadeChanl_800D6A04(DG_CHANL *, int);
+static void Fog(void) { s12c_800D497C(4, 22); DG_SetChanlSystemUnits(DG_BOUND_CHANL, FogBoundChanl_800D5500); DG_SetChanlSystemUnits(DG_TRANS_CHANL, FogTransChanl_800D63B0); DG_SetChanlSystemUnits(DG_SHADE_CHANL, FogShadeChanl_800D6A04); DG_SetChanlSystemUnits(DG_SORT_CHANL, FogSortChanl_800D4E98); }
 int VrTestPlayer(void) { return GM_PlayerBody == &body; }
 /* Second test: the game's real Snake, weapon and collision code in a made-up room, with a made-up body and motions. */
 int vr_test_mode, vr_test_weapon = WP_Socom;
@@ -92,6 +94,7 @@ static void SnakeScene(void) {
         for (int m = 0; m < 400; m++) { u_short *t = &motions.table[m * 18]; t[0] = 30; t[1] = 0; for (int j = 0; j < 16; j++) t[2 + j] = 8; }
         Cache("snake", 'o', &motions.oar);
         GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
+        for (int i = 0; i < 6; i++) { d = Begin(1); Box(d, d->models, -400, 0, -400, 400, 800, 400, 102, 0); DG_OBJS *o = Add(d, 1); o->world.t[0] = i * 1400 - 3400; o->world.t[2] = 700 + (i & 1) * 1200; }    /* crates all the way round, also far outside the PS1 view */
         void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = 0; }
     Overlay(); Radar();
     GV_PauseLevel = 0; GM_GameStatus &= ~(STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE); GM_PlayerStatus &= ~PLAYER_PAD_OFF;
@@ -102,7 +105,7 @@ static void SnakeScene(void) {
 void VrTest(void) {
     if (!tick) { FILE *f = fopen("snake-test.txt", "r"); if (f) { vr_test_mode = 1; fclose(f); } }        /* for the pretend headset, which cannot pass options */
     if (tick++ < 60) return;
-    if (vr_test_mode == 1) { SnakeScene(); return; }
+    if (vr_test_mode) { int first = !started; SnakeScene(); if (first && vr_test_mode == 2) Fog(); return; }
     if (!started) { started = 1; MgsVideoStage("s00a"); DG_SetCurrentGroup(1); GV_PauseLevel = 0;
         Texture(101, 640, 0, 0, 24, 26, 28, 0); Texture(102, 704, 0, 1, 30, 22, 10, 1); Texture(103, 768, 0, 0, 14, 20, 26, 1); Texture(104, 832, 0, 0, 10, 31, 16, 2);
         DG_DEF *d = Begin(1); Box(d, d->models, -4000, 0, -4000, 4000, 3000, 4000, 101, 1); Add(d, 1);

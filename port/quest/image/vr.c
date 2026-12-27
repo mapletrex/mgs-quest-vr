@@ -30,6 +30,11 @@ int MgsGodotSceneEnabled(void) { return 0; }
 int MgsGodotRetainObjects(const struct _DG_OBJS *o) {
     return (scene.flags & VR_FIRST_PERSON) && !(o->flag & DG_FLAG_INVISIBLE) && (!o->group_id || (o->group_id & DG_CurrentGroupID)); }
 
+/* The fog areas' own copy of the drawing code asks these too; nothing here is drawn by an outside renderer. */
+int MgsGodotLegacyShadowPacket(const void *packet, int type) { return 0; }
+int MgsGodotOwnsEffect(const struct _DG_PRIM *p, int face, const void *packet) { return 0; }
+void MgsGodotSortWorld(struct _DG_CHANL *c, int i) {}
+
 static void ToFloat(const MATRIX *m, float *o) {
     for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) o[r * 4 + c] = m->m[r][c] / 4096.0f; o[r * 4 + 3] = m->t[r]; } }
 static void Mul(const float *a, const float *b, float *o) {
@@ -149,8 +154,13 @@ static void CapturePrim(DG_PRIM *p, int which) {
 /* The rappel, the jeep chase, the torture room and the last fistfight have a player character and controls of their own.
  * They play on the big screen, the way they were made. */
 extern SnaInitWork *sna_800ABBA0;
-int VrTestPlayer(void) __attribute__((weak));                                /* test images have a stand-in body */
-static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || (VrTestPlayer && VrTestPlayer()); }
+#ifdef VR_TEST_SCENE                                                        /* test images have a stand-in body */
+int VrTestPlayer(void); void VrTest(void);
+#else
+#define VrTestPlayer() 0
+#define VrTest() ((void)0)
+#endif
+static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || VrTestPlayer(); }
 /* First person only while the player really has control of Snake in the normal game world. */
 static int FirstPersonAllowed(void) {
     int s = GM_GameStatus;
@@ -252,10 +262,9 @@ static int WithRoomStep(GV_ACT *a) {
         scene.granted[k] = want > 0 ? (moved < 0 ? 0 : moved > want ? want : moved) : (moved > 0 ? 0 : moved < want ? want : moved); }
     c->step.vx = stick_step[0]; c->step.vz = stick_step[1];
     return 1; }
-extern void VrTest(void) __attribute__((weak));                  /* test images only */
 void __wrap_GV_UpdatePadSystem(void) {
     host_vr_input(&input);
-    if (VrTest) VrTest();
+    VrTest();
     __real_GV_UpdatePadSystem();
     /* The Socom, PSG1 and Stinger fire when the button is let go. Lowering them must not.
      * Button state reaches the game a frame or two after the app decides it, so the permission waits for the release. */

@@ -21,12 +21,12 @@ one() { kind=$1 f=$2; b=$(echo "$kind/${f#/}" | sed "s#$W/##; s#${R#/}/##; s#${R
       D="-DINTEGRAL -DMGS_NATIVE -include $R/include/mgs_native.h -iquote $(dirname "$f")"
       case $f in */main/main.c) D="$D -Dmain=mgs_main";; */libsio/dummy.c) D="$D -Dgetchar=mgs_sio_getchar";;
         */stage/*.c) D="$D -D_StageCharacterEntries=MgsStageEntries_$(basename "$f" .c)";;
-        */libdg/bound.c|*/libdg/trans.c|*/libdg/shade.c) D="$D -DMGS_GODOT_SCENE";;   # off-camera models stay lit
+        */libdg/bound.c|*/libdg/trans.c|*/libdg/shade.c|*/takabe/libdg2.c) D="$D -DMGS_GODOT_SCENE";;   # off-camera models stay lit
         */zako14/override.c) sed -i 's/^static void s14e_/void s14e_/' "$src";; esac;;
     psyz) D="-Urandom -I$R/vendor/psyz/decomp/include";;
     plat) D="-DPSYZ_GODOT_REMOTE -D_FILE_OFFSET_BITS=64 -iquote $P/platform -I$P";;
     host) D="-DINTEGRAL -DMGS_NATIVE -I$W -I$O/src";;
-    quest) D="-DINTEGRAL -DMGS_NATIVE -fcommon -I$O/src";;
+    quest) D="-DINTEGRAL -DMGS_NATIVE -fcommon -I$O/src ${VR_TEST_SCENE:+-DVR_TEST_SCENE=1}";;
   esac
   ${X}gcc -mabi=ilp32 -std=gnu17 -O2 -g1 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-strict-aliasing -fwrapv -fno-common \
     -funsigned-char -mstrict-align -mno-outline-atomics -ffixed-x18 -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -nostdinc \

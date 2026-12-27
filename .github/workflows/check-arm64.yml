@@ -1,0 +1,17 @@
+name: Check game code for arm64
+on:
+  push:
+    paths: ['tools/**', 'port/**', '.github/workflows/check-arm64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang gcc-aarch64-linux-gnu
+      - run: tools/fetch.sh
+      - run: tools/check_arm64.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Fail if fewer files compile than before
+        run: test "$(grep -c '^0 ' build/check/result.txt)" -ge 744

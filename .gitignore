@@ -9,3 +9,4 @@ build/
 .gradle/
 .cxx/
 *.apk
+third_party/

@@ -13,6 +13,7 @@ public:
     bool update(const Tracked &t, Settings &s, double now);
     bool menuTap();                                            /* a short press of Menu: pass it to the game as Start */
     void draw(TextPanel &p, const Settings &s);
+    void showControls() { help = dirty = true; }
     bool dirty = true;                                         /* needs drawing again */
 private:
-    int row = 0, tapFrames = 0; double pressed = -1, repeat = 0; bool held = false, ate = false, select = true, back = true; };
+    int row = 0, tapFrames = 0; double pressed = -1, repeat = 0; bool held = false, ate = false, select = true, back = true, help = false; };

@@ -57,5 +57,6 @@ for x in sec:
     if e[names + x[0]:].startswith(b".got"): moves |= {x[3] + i for i in range(0, x[5], 4) if 0x20000000 <= struct.unpack_from("<I", e, x[4] + i)[0] < end}
 if odd: print("addresses that cannot be moved:", odd); sys.exit(1)
 if any(m & 3 for m in moves): print("note:", sum(m & 3 != 0 for m in moves), "unaligned addresses")
+subprocess.run([X + "strip", "--strip-debug", f"{O}/game.elf"], check=True)       # keep names for crash reports, drop line tables
 m = sorted(moves); open(f"{O}/game.elf", "ab").write(struct.pack(f"<{len(m)}I", *m) + struct.pack("<II", len(m), 0x45564F4D))
 print(f"game.elf linked, {len(m)} addresses can be moved. {len(und)} functions come from the app:", " ".join(und))

@@ -1,0 +1,11 @@
+# Never commit game data
+*.bin
+*.cue
+*.iso
+*.img
+*.chd
+*.pbp
+build/
+.gradle/
+.cxx/
+*.apk

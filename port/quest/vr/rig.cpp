@@ -67,7 +67,11 @@ void Rig::input(VrInput &o) {
     { Pose e = worldFrom(b.time + 1) * t.head; V3 c[4] = {rotate(e.q, {1, 0, 0}), rotate(e.q, {0, -1, 0}), rotate(e.q, {0, 0, -1}), e.p * 1000};
       for (int i = 0; i < 4; i++) { o.head[i] = c[i].x; o.head[4 + i] = c[i].y; o.head[8 + i] = c[i].z; } }
     o.head_dir = toGameAngle(head);
-    V3 v = throwBest * (1000.f / 30 * 1.15f); o.throw_velocity[0] = v.x; o.throw_velocity[1] = v.y; o.throw_velocity[2] = v.z;
+    /* Grenades: remember the fastest swing just before the finger lets go. The game's animation lets the grenade out a little later.
+     * Its gravity is about 1.5 times ours, so throws get the same factor back (as a square root), plus a little help. */
+    if (wasPulled && !pulled && (last.weapon == GRENADE || last.weapon == STUN || last.weapon == CHAFF)) { thrown = throwBest * (1000.f / 30 * 1.35f); float l = length(thrown); if (l > 420) thrown = thrown * (420 / l); thrownFrom = worldFrom(b.time + 1) * t.grip[m].p * 1000; thrownTicks = 40; }
+    wasPulled = pulled; if (thrownTicks) thrownTicks--; else thrown = {};
+    o.throw_velocity[0] = thrown.x; o.throw_velocity[1] = thrown.y; o.throw_velocity[2] = thrown.z; o.throw_from[0] = thrownFrom.x; o.throw_from[1] = thrownFrom.y; o.throw_from[2] = thrownFrom.z;
     float ay = headingOf(aim), ap = std::asin(clampf(aim.y, -1, 1)); o.steer = !fp && aiming;
     if (o.steer && steering) { o.steer_yaw = (int)std::lround(wrapPi(ay - steerYaw) * 651.9f); o.steer_pitch = (int)std::lround(-(ap - steerPitch) * 651.9f); }
     o.fire = fireNow; steering = o.steer; steerYaw = ay; steerPitch = ap; }

@@ -29,7 +29,7 @@ private:
     struct Key { V3 snake, anchor; double time = 0; };
     std::mutex lock; Tracked t; VrScene last{}; bool have = false, fp = false, wantAlign = true; Key a, b;
     float motion = 0, yaw = 0, turnLatch = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0; double sampled = 0; bool byBody = false, start = false;
-    int crossPulse = 0, circlePulse = 0, selectPulse = 0, cool = 0, readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, fireNow = false; V3 throwBest; int throwAge = 0;
+    int crossPulse = 0, circlePulse = 0, selectPulse = 0, cool = 0, readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0; bool wasPulled = false;
     float steerYaw = 0, steerPitch = 0; bool steering = false; float pulse = 0, hurt = 0; uint32_t buttons = 0;
     float headHeading() const { return headingOf(rotate(t.head.q, {0, 0, -1})); }
     Pose worldFrom(double now) const; void heldMatrix(const Pose &w, float *m) const; void align(const VrScene &s); void weapons(bool gameplay); void compute(HostPad &o); HostPad held_{};

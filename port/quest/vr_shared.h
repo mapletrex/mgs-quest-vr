@@ -41,7 +41,7 @@ typedef struct {                                          /* app to game, sample
     uint32_t fire;                                        /* letting go of the button now is a shot, not just lowering the weapon */
     uint32_t hand_valid; float hand[12];                  /* held-item matrix in the game's hand-bone convention */
     float head[12]; int32_t head_dir;                     /* your eyes: local (x right, y down, z forward) to world */
-    float throw_velocity[3];                              /* world units per tick, right hand */
+    float throw_velocity[3], throw_from[3];                /* the hand at the moment it let go: world units per tick, and where */
     uint32_t steer;                                       /* scope and launcher views follow the hand */
     int32_t steer_yaw, steer_pitch;
 } VrInput;

@@ -276,6 +276,8 @@ void __wrap_GV_UpdatePadSystem(void) {
     static int may_fire; if (input.fire) may_fire = 5; else if (may_fire) may_fire--;
     if (input.enabled && (GM_Weapon == WP_Socom || GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GV_PadData[0].release | GV_PadData[2].release) & PAD_SQUARE) {
         if (may_fire) may_fire = 0; else for (int i = 0; i < 4; i++) GV_PadData[i].release &= ~PAD_SQUARE; }
+    /* The throwing animation holds on to the grenade for 7 ticks. In your own hand that feels like a delay, so skip to the release. */
+    if (Active() && OrdinarySnake() && sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body && sna_800ABBA0->field_90C_pWeaponFn == (void *)sna_anim_grenade_80058470 && sna_800ABBA0->field_924 == 2 && sna_800ABBA0->m_ctrl.info2.frame < 6) sna_800ABBA0->m_ctrl.info2.frame = 6;
     if (GM_lpfnPlayerActControl != WithRoomStep) other_control = GM_lpfnPlayerActControl;
     GM_lpfnPlayerActControl = Active() || Steering() ? WithRoomStep : other_control;
     if (Active() && !(GM_GameStatus & (STATE_PADRELEASE | STATE_PADDEMO | STATE_DEMO)) && (GM_PlayerStatus & PLAYER_INTRUDE) && GM_PlayerControl) {
@@ -292,11 +294,15 @@ static int throwing;
 void *__wrap_NewTenage(SVECTOR *pos, SVECTOR *step, int fuse, int type, int model) {
     if (Active() && input.hand_valid && (GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_NORMAL)) == PLAYER_ATTACK && throwing) {
         float *v = input.throw_velocity, s = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        pos->vx = (short)input.hand[3]; pos->vy = (short)input.hand[7]; pos->vz = (short)input.hand[11];
         /* The tank fight picks its own arc into the hatch: keep it when you threw roughly that way. */
         float along = v[0] * step->vx + v[2] * step->vz, a = v[0] * v[0] + v[2] * v[2], b = (float)step->vx * step->vx + (float)step->vz * step->vz;
         int assist = GM_uTenageMotion >= 0 && along > 0 && along * along > 0.88f * a * b;
+        if (s > 25 * 25) { pos->vx = (short)input.throw_from[0]; pos->vy = (short)input.throw_from[1]; pos->vz = (short)input.throw_from[2]; }
+        else { pos->vx = (short)input.hand[3]; pos->vy = (short)input.hand[7]; pos->vz = (short)input.hand[11]; }                 /* no swing: the game's own gentle lob */
         if (s > 25 * 25 && !assist) { step->vx = (short)v[0]; step->vy = (short)v[1]; step->vz = (short)v[2]; } }
+#ifdef VR_TEST_SCENE
+    printf("[throw] from %d %d %d speed %d %d %d fuse %d\n", pos->vx, pos->vy, pos->vz, step->vx, step->vy, step->vz, fuse);
+#endif
     return __real_NewTenage(pos, step, fuse, type, model); }
 
 /* Sound comes from where things are around your head. The game can already do this for its own first-person view. */

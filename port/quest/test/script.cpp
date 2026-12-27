@@ -24,6 +24,8 @@ static void player() {
     if (play == "snapshot") t.trigger[R] = k > 0 && k % 30 < 3 ? 1.f : 0;                                /* no finger resting first */
     if (play == "raise") t.touch[R] = k > 0 && k < 60;                                                  /* raise and lower, never pull */
     if (play == "advance") { t.touch[R] = k > 0; if (k > 20 && k < 80) t.stickY[L] = 1; if (k > 90 && k < 120) t.stickX[L] = -1; }
+    if (play == "burst") t.trigger[R] = k > 10 && k < 70 ? 1.f : 0;
+    if (play == "throw") { int c = k % 70; if (k > 0) { t.trigger[R] = c > 5 && c < 40 ? 1.f : 0; if (c >= 32 && c < 44) { float u = (c - 32) / 12.f; hand = {0.18f * side, 0.15f - 0.25f * u, 0.1f - 0.7f * u}; t.velocity[R] = {0.4f, 2.0f, -6.0f}; } } }
     if (play == "aim") { t.touch[R] = true; }
     t.head = {yawQuat(yaw) * Quat{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)}, at}; Pose flat{yawQuat(yaw), at};
     float turnHand = play == "aim" ? 0.5f * std::sin(k * 0.05f) : 0.02f; t.grip[R] = flat * Pose{yawQuat(turnHand) * Quat{std::sin(0.02f), 0, 0, std::cos(0.02f)}, hand}; t.aim[R] = t.grip[R];

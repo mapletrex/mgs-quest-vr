@@ -86,14 +86,14 @@ static void SnakeScene(void) {
             size[16][6] = {{-150, -60, -90, 150, 100, 90}, {-190, 0, -110, 190, 460, 110}, {-60, -260, -60, 60, 0, 60}, {-50, -260, -50, 50, 0, 50}, {-40, -160, -30, 40, 0, 30}, {-50, 0, -50, 50, 80, 50}, {-90, 0, -100, 90, 220, 100}, {-60, -260, -60, 60, 0, 60}, {-50, -260, -50, 50, 0, 50}, {-40, -160, -30, 40, 0, 30}, {-80, -400, -80, 80, 0, 80}, {-60, -400, -60, 60, 0, 60}, {-50, -60, -60, 50, 0, 180}, {-80, -400, -80, 80, 0, 80}, {-60, -400, -60, 60, 0, 60}, {-50, -60, -60, 50, 0, 180}};
         d = Begin(16); for (int i = 0; i < 16; i++) { Box(d, &d->models[i], size[i][0], size[i][1], size[i][2], size[i][3], size[i][4], size[i][5], 103, 0); d->models[i].parent = parent[i]; d->models[i].tx = at[i][0]; d->models[i].ty = at[i][1]; d->models[i].tz = at[i][2]; }
         DG_LoadInitKmd(d, 0); Cache("snake", 'k', d);
-        d = Begin(1); Box(d, d->models, -15, -215, 0, 15, 60, 90, 102, 0); DG_LoadInitKmd(d, 0); Cache("socom", 'k', d); Cache("socom2", 'k', d); Cache("famas", 'k', d);
+        d = Begin(1); Box(d, d->models, -15, -215, 0, 15, 60, 90, 102, 0); DG_LoadInitKmd(d, 0); Cache("socom", 'k', d); Cache("socom2", 'k', d); for (const char *const *n = (const char *const[]){"famas", "grenade", "grenade2", "stun", "chaff", "gre_body", "gre_pin", "grenadep", "chaff_gr", "stun_gr", "goggles", 0}; *n; n++) Cache(*n, 'k', d);
         d = Begin(1); Box(d, d->models, -200, 0, -200, 200, 4, 200, 103, 0); DG_LoadInitKmd(d, 0); Cache("kage", 'k', d);
         motions.oar = (DG_OAR){.archive = motions.data, .n_joint = 16, .n_motion = 400, .table = motions.table};
         motions.data[0] = 850; motions.data[1] = motions.data[2] = 0;                       /* height, no travel */
         { u_short *w = &motions.data[8]; int bit = 12; w[0] = 0x111; for (int i = 0; i < 14; i++, bit += 11) w[bit / 16] |= 15 << (bit % 16), w[bit / 16 + 1] |= (15 << (bit % 16)) >> 16; }
         for (int m = 0; m < 400; m++) { u_short *t = &motions.table[m * 18]; t[0] = 30; t[1] = 0; for (int j = 0; j < 16; j++) t[2 + j] = 8; }
         Cache("snake", 'o', &motions.oar);
-        GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
+        GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; for (int i = 1; i < 10; i++) { GM_Weapons[i] = 40; GM_WeaponsMax[i] = 50; } GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
         for (int i = 0; i < 6; i++) { d = Begin(1); Box(d, d->models, -400, 0, -400, 400, 800, 400, 102, 0); DG_OBJS *o = Add(d, 1); o->world.t[0] = i * 1400 - 3400; o->world.t[2] = 700 + (i & 1) * 1200; }    /* crates all the way round, also far outside the PS1 view */
         void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = 0; }
     Overlay(); Radar();
@@ -101,7 +101,7 @@ static void SnakeScene(void) {
     CONTROL *c = GM_PlayerControl; if (!c) return;
     static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
     if (now != seen || action != act || mag != GM_Magazine || st != GM_PlayerStance || abs(c->mov.vx - lx) + abs(c->mov.vz - lz) > 150 || tick % 60 == 0) {
-        printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action); act = action; lx = c->mov.vx; lz = c->mov.vz; }
+        printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d ammo %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action, GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0); act = action; lx = c->mov.vx; lz = c->mov.vz; }
     seen = now; mag = GM_Magazine; st = GM_PlayerStance; }
 void VrTest(void) {
     if (!tick) { FILE *f = fopen("snake-test.txt", "r"); if (f) { vr_test_mode = 1; fclose(f); } }        /* for the pretend headset, which cannot pass options */

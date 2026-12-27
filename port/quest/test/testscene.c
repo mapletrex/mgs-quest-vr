@@ -58,6 +58,7 @@ static void Radar(void) {                                  /* background, a mark
     for (int i = 0; i < 4; i++) addPrim(ot, &b[i]);
     MgsRadarPresent((MgsRadarFrame){.active = 1, .mode = MGS_RADAR_MAP}); }
 static DG_OBJS *gun;
+int VrTestPlayer(void) { return GM_PlayerBody == &body; }
 /* Second test: the game's real Snake, weapon and collision code in a made-up room, with a made-up body and motions. */
 int vr_test_mode, vr_test_weapon = WP_Socom;
 extern void GM_SetMap(int, int), GCL_SetCommandLine(char *), HZD_StartDaemon(void); extern void *NewSnake(int, int, int, char **); extern int HZD_LoadInitHzd(void *, int);
@@ -99,6 +100,7 @@ static void SnakeScene(void) {
         printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action); act = action; lx = c->mov.vx; lz = c->mov.vz; }
     seen = now; mag = GM_Magazine; st = GM_PlayerStance; }
 void VrTest(void) {
+    if (!tick) { FILE *f = fopen("snake-test.txt", "r"); if (f) { vr_test_mode = 1; fclose(f); } }        /* for the pretend headset, which cannot pass options */
     if (tick++ < 60) return;
     if (vr_test_mode == 1) { SnakeScene(); return; }
     if (!started) { started = 1; MgsVideoStage("s00a"); DG_SetCurrentGroup(1); GV_PauseLevel = 0;

@@ -1,5 +1,6 @@
 #include "discs.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -36,7 +37,6 @@ static bool unzip(const std::string &zip, const std::string &into, std::vector<s
         unsigned method = le(&dir[p + 10], 2), nl = le(&dir[p + 28], 2), xl = le(&dir[p + 30], 2), cl = le(&dir[p + 32], 2); uint32_t packed = le(&dir[p + 20], 4), full = le(&dir[p + 24], 4), crc = le(&dir[p + 16], 4), head = le(&dir[p + 42], 4); std::string name((char *)&dir[p + 46], std::min<size_t>(nl, dir.size() - p - 46)); p += 46 + nl + xl + cl;
         if (!ends(name, ".bin") || full < 100u << 20 || packed == 0xffffffffu) continue;
         std::string out = into + "/" + baseName(name); any = true; if (sizeOf(out) == full) { made.push_back(out); continue; }
-        struct { long long free; } room = {0}; (void)room;
         unsigned char lh[30]; fseeko(f, head, SEEK_SET); if (fread(lh, 1, 30, f) != 30 || memcmp(lh, "PK\3\4", 4)) continue;
         fseeko(f, le(lh + 26, 2) + le(lh + 28, 2), SEEK_CUR); std::string part = out + ".part"; FILE *o = fopen(part.c_str(), "wb"); if (!o) { notes.push_back("Cannot write to " + into); continue; }
         std::vector<unsigned char> in(1 << 20), un(1 << 20); uint32_t left = packed, done = 0, sum = crc32(0, nullptr, 0); bool ok = method == 0 || method == 8; z_stream z{}; if (method == 8) inflateInit2(&z, -15); int last = -1;
@@ -56,7 +56,8 @@ DiscSet findDiscs(const std::vector<std::string> &folders, const std::string &wo
         if (d == 1 || d == 2) { if (!bin.count(d)) bin[d] = p; } else if (d == 3) vr = true; else if (d == -2) r.notes.push_back(baseName(p) + ": the file is cut short. Copy it again."); else if (d == -1) { odd = true; r.notes.push_back(baseName(p) + ": a PlayStation disc, but not this version of the game"); } };
     for (auto &p : files) look(p);
     if (!bin.count(1) || !bin.count(2)) for (auto &p : files) if (ends(p, ".zip") && sizeOf(p) > 50 << 20) { std::vector<std::string> made; if (unzip(p, unpacked, made, r.notes, progress)) for (auto &m : made) look(m); }
-    for (auto &b : bin) { std::string cue = work + "/disc" + std::to_string(b.first) + ".cue"; FILE *f = fopen(cue.c_str(), "wb"); if (!f) { r.notes.push_back("Cannot write to " + work); continue; }
-        fprintf(f, "FILE \"../../../../../../../..%s\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", b.second.c_str()); fclose(f); r.cue[b.first - 1] = cue; r.notes.push_back("Disc " + std::to_string(b.first) + ": " + baseName(b.second)); }
+    /* The game wants the .cue beside its .bin, naming it without a folder. */
+    for (auto &b : bin) { std::string cue = b.second.substr(0, b.second.rfind('/') + 1) + ".mgsvr-disc" + std::to_string(b.first) + ".cue"; FILE *f = fopen(cue.c_str(), "wb"); if (!f) { r.notes.push_back("Cannot write next to " + baseName(b.second)); continue; }
+        fprintf(f, "FILE \"%s\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", baseName(b.second).c_str()); if (fclose(f)) { r.notes.push_back("No space left on the headset"); continue; } r.cue[b.first - 1] = cue; r.notes.push_back("Disc " + std::to_string(b.first) + ": " + baseName(b.second)); }
     if (vr && !bin.count(1)) r.notes.push_back("Found the VR-Disc only. The story needs Disc 1 and Disc 2.");
     (void)odd; return r; }

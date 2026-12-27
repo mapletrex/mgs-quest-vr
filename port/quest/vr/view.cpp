@@ -24,6 +24,7 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     EyeView stage{toMat(inverse(e)), projection(fov, 0.03f, 150)}; bool first = firstPerson(); int m = rig->main();
     if (first) { EyeView w{toMat(inverse(f.worldFromStage * e)), stage.proj}; world->draw(w, 1); }
+    else if (gameRunning && f.flags & VR_LOADING && !front) {}               /* between areas: stay dark rather than flash the big screen */
     else { world->drawRoom(stage);
         if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = 2.7f; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
         if (gameRunning && hints && !front) { Panel p; p.tex = hints->tex; p.w = 1.9f; p.h = p.w * hints->h / hints->w; p.u1 = 1; p.v1 = 1; world->drawPanel(stage, toMat(theatre * Pose{{-0.13f, 0, 0, 0.9915f}, {0, -1.58f, 0.25f}}), p); } }

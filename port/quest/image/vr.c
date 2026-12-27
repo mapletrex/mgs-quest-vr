@@ -13,6 +13,7 @@
 #include "mgs_radar.h"
 #include "../vr_shared.h"
 #include "transport.h"
+#include "chara/snake/sna_init.h"
 #undef printf
 #include "include/linkvar.h"
 extern int DG_CurrentGroupID;
@@ -145,10 +146,16 @@ static void CapturePrim(DG_PRIM *p, int which) {
         if (!e->textured) e->code &= ~4;
         scene.n_effects++; } }
 
+/* The rappel, the jeep chase, the torture room and the last fistfight have a player character and controls of their own.
+ * They play on the big screen, the way they were made. */
+extern SnaInitWork *sna_800ABBA0;
+int VrTestPlayer(void) __attribute__((weak));                                /* test images have a stand-in body */
+static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || (VrTestPlayer && VrTestPlayer()); }
 /* First person only while the player really has control of Snake in the normal game world. */
 static int FirstPersonAllowed(void) {
     int s = GM_GameStatus;
     if (!GM_PlayerBody || !GM_PlayerBody->objs || !GM_PlayerControl || !GM_PlayerControl->map) return 0;
+    if (!OrdinarySnake()) return 0;
     if (MgsVideoReferenceRequired() || (s & (STATE_DEMO | STATE_PADDEMO | STATE_GAME_OVER | STATE_TAKING_PHOTO)) || (GM_PlayerStatus & (PLAYER_NOT_PLAYABLE | PLAYER_GAME_OVER))) return 0;
     if (DG_UnDrawFrameCount > 0 || (GV_PauseLevel & GV_PAUSE_READERROR)) return 0;
     /* Through-the-scope views are drawn by the game on the big screen. */
@@ -182,6 +189,7 @@ static void Capture(int which) {
         for (int i = 0; i < ch->objs_index; i++) { DG_OBJS *o = ch->queue[i];
             if (o && !(o->flag & DG_FLAG_INVISIBLE) && (!o->group_id || (o->group_id & DG_CurrentGroupID))) CaptureObjs(o, which, 0); }
         for (int i = ch->prim_index; i < ch->queue_size; i++) if (ch->queue[i]) CapturePrim((DG_PRIM *)ch->queue[i], which); }
+    if (DG_UnDrawFrameCount > 0) scene.flags |= VR_LOADING;
     if (fp != was) printf("[vr] %s\n", fp ? "first person" : "big screen");
     was = fp; host_vr_scene(&scene); }
 
@@ -256,7 +264,12 @@ void __wrap_GV_UpdatePadSystem(void) {
         if (may_fire) may_fire = 0; else for (int i = 0; i < 4; i++) GV_PadData[i].release &= ~PAD_SQUARE; }
     if (GM_lpfnPlayerActControl != WithRoomStep) other_control = GM_lpfnPlayerActControl;
     GM_lpfnPlayerActControl = Active() || Steering() ? WithRoomStep : other_control;
-    if (Active() && !(GM_GameStatus & (STATE_PADRELEASE | STATE_PADDEMO | STATE_DEMO)) && !(GM_PlayerStatus & PLAYER_INTRUDE)) {
+    if (Active() && !(GM_GameStatus & (STATE_PADRELEASE | STATE_PADDEMO | STATE_DEMO)) && (GM_PlayerStatus & PLAYER_INTRUDE) && GM_PlayerControl) {
+        /* In a vent he only crawls forward or back and turns slowly. Turn him to where you push the stick, or let him back up. */
+        int dir = input.move, back = dir >= 0 && abs(((dir - input.head_dir + 2048) & 4095) - 2048) > 1100, bits = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
+        for (int i = 0; i < 4; i++) { GV_PadData[i].status &= ~bits; GV_PadData[i].press &= ~bits; if (dir >= 0) GV_PadData[i].status |= back ? PAD_DOWN : PAD_UP; }
+        if (dir >= 0) { int want = back ? dir + 2048 : dir, off = ((want - GM_PlayerControl->turn.vy + 2048) & 4095) - 2048; GM_PlayerControl->turn.vy += off > 96 ? 96 : off < -96 ? -96 : off; } }
+    else if (Active() && !(GM_GameStatus & (STATE_PADRELEASE | STATE_PADDEMO | STATE_DEMO))) {
         /* Stick movement follows where you look, not the overhead camera. */
         for (int i = 0; i < 4; i += 2) if (GV_PadData[i].dir >= 0) GV_PadData[i].dir = input.move >= 0 ? input.move : GV_PadData[i].dir; } }
 

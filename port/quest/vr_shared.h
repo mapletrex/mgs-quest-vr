@@ -7,7 +7,7 @@ enum { VR_STAND, VR_SQUAT, VR_GROUND };
 enum {                                                   /* VrScene.flags */
     VR_PLAYER = 1, VR_FIRST_PERSON = 2, VR_ALERT = 4, VR_AIMING = 8, VR_INTRUDE = 16, VR_PAD_OFF = 32,
     VR_BOX = 64, VR_CLIMB = 128, VR_ON_WALL = 256, VR_NVG = 512, VR_THERMAL = 1024, VR_MENU = 2048, VR_GAME_OVER = 4096, VR_RELEASE_FIRE = 8192,
-    VR_RADAR_MAP = 16384, VR_RADAR_ON = 32768 };               /* the radar shows its map (not an alert or jamming) / anything at all */
+    VR_RADAR_MAP = 16384, VR_RADAR_ON = 32768, VR_LOADING = 65536 };               /* the radar shows its map (not an alert or jamming) / anything at all */
 enum { PART_PLAYER = 1, PART_RIGHT_HAND = 2, PART_OTHER_HELD = 4, PART_BOTH_FACES = 8 };   /* VrPart.flags */
 typedef struct {                                          /* one rigid piece of a model */
     uint32_t object, piece;                               /* stable identity for smoothing between ticks */

@@ -31,9 +31,10 @@ extern "C" uint64_t host_now_ns(void) { std::lock_guard<std::mutex> g(pauseLock)
 extern "C" void host_sleep_us(unsigned us) { waitWhilePaused(); usleep(us); }
 
 /* --- sound: a ring buffer the headset's audio thread drains, resampled slightly to stay in step --- */
-static const unsigned RING = 1 << 15; static int16_t ring[RING][2]; static std::atomic<uint32_t> wr{0}, rd{0}; static std::atomic<unsigned> ratio{65536}; static float frac = 0, level = 0; static int16_t held[2];
+static const unsigned RING = 1 << 15; static int16_t ring[RING][2]; static std::atomic<uint32_t> wr{0}, rd{0}; static std::atomic<unsigned> ratio{65536}; static std::atomic<uint32_t> cutAt{0};   /* cutAt: skip everything written before this point */ static float frac = 0, level = 0; static int16_t held[2];
 static aaudio_data_callback_result_t soundOut(AAudioStream *, void *, void *data, int32_t n) {
     int16_t *o = (int16_t *)data; uint32_t r = rd.load(std::memory_order_relaxed), w = wr.load(std::memory_order_acquire); float step = ratio / 65536.f; bool play = soundOn && !shared.paused;
+    uint32_t cut = cutAt; if ((int32_t)(cut - r) > 0) r = cut;
     for (int i = 0; i < n; i++) {
         bool have = play && (int32_t)(w - r) > 2; level += ((have ? 1.f : 0.f) - level) * 0.01f;               /* fade instead of clicking */
         if (have) { const int16_t *a = ring[r % RING], *b = ring[(r + 1) % RING]; for (int c = 0; c < 2; c++) held[c] = (int16_t)(a[c] + (b[c] - a[c]) * frac); frac += step; while (frac >= 1) { frac -= 1; r++; } }
@@ -47,19 +48,21 @@ static void openSound() {
     AAudioStreamBuilder_setDataCallback(b, soundOut, nullptr); AAudioStreamBuilder_setErrorCallback(b, soundLost, nullptr); aaudio_result_t e = AAudioStreamBuilder_openStream(b, &stream); AAudioStreamBuilder_delete(b);
     if (e != AAUDIO_OK) { vrLog("sound: %s", AAudio_convertResultToText(e)); return; }
     AAudioStream_setBufferSizeInFrames(stream, AAudioStream_getFramesPerBurst(stream) * 3); AAudioStream_requestStart(stream); }
+static std::string wrap(const std::string &s) { std::string o; size_t col = 0; for (size_t i = 0; i < s.size(); i++) { if (s[i] == ' ' && col > 36) { o += '\n'; col = 0; } else { o += s[i]; col++; } } return o; }
+static std::string problem;                                             /* the last thing the game complained about */
 extern "C" {
 void host_audio_put(const void *s, unsigned bytes) { const int16_t *p = (const int16_t *)s; uint32_t w = wr, n = bytes / 4; if (w - rd > RING - n) return; for (uint32_t i = 0; i < n; i++) { ring[(w + i) % RING][0] = p[i * 2]; ring[(w + i) % RING][1] = p[i * 2 + 1]; } wr.store(w + n, std::memory_order_release); }
-int host_audio_queued(void) { return (int)(wr - rd) * 4; }
+int host_audio_queued(void) { uint32_t r = rd, c = cutAt; if ((int32_t)(c - r) > 0) r = c; return (int)(wr - r) * 4; }
 void host_audio_pause(int p) { soundOn = !p; }
-void host_audio_clear(void) { bool on = soundOn; soundOn = false; usleep(4000); rd.store(wr); soundOn = on; }
+void host_audio_clear(void) { cutAt = wr.load(); }
 void host_audio_ratio(unsigned r) { ratio = r; }
 
 /* --- everything else the game asks for --- */
 int host_write(int fd, const void *b, unsigned n) {
     if (fd != 1 && fd != 2) return (int)write(fd, b, n);
-    static char line[1000]; static unsigned used = 0; for (unsigned i = 0; i < n; i++) { char c = ((const char *)b)[i]; if (c == '\n' || used == sizeof line - 1) { line[used] = 0; if (used) vrLog("| %s", line); used = 0; } if (c != '\n') line[used++] = c; }
+    static char line[1000]; static unsigned used = 0; for (unsigned i = 0; i < n; i++) { char c = ((const char *)b)[i]; if (c == '\n' || used == sizeof line - 1) { line[used] = 0; if (used) { vrLog("| %s", line); if (strstr(line, "failed:") && !strstr(line, "startup")) problem = strstr(line, "failed:") + 8; if (strstr(line, "requested Disc 2")) problem = "Disc 2 is needed now. Put it in the Download folder."; } used = 0; } if (c != '\n') line[used++] = c; }
     return (int)n; }
-void host_exit(int code) { vrLog("game ended with code %d", code); if (stream) soundOn = false; shared.say(Stage::Stopped, code == 0 ? "The game has ended.\n\nStart the app again to play on." : "The game stopped because of a problem.\nDetails are in the file\n" + shared.home + "/log.txt"); for (;;) sleep(1000); }
+void host_exit(int code) { vrLog("game ended with code %d", code); if (stream) soundOn = false; shared.say(Stage::Stopped, code == 0 ? "The game has ended.\n\nStart the app again to play on." : "The game stopped because of a problem.\n\n" + wrap(problem) + "\n\nDetails are in the file\n" + shared.home + "/log.txt"); for (;;) sleep(1000); }
 void host_present(const void *c, unsigned n) { waitWhilePaused(); shared.gpu.commands(c, n); }
 unsigned host_reply(unsigned op, void *r, unsigned n) { return shared.gpu.reply(op, r, n, 0); }
 void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); if (port) return; shared.rig.pad(*o); }

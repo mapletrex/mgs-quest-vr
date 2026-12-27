@@ -40,6 +40,8 @@ void Rig::sample(const Tracked &n, double now) {
     int m = main(); V3 v = rotate(yawQuat(yaw), t.velocity[m]); if (length(v) > length(throwBest) || throwAge++ > 9) { throwBest = v; throwAge = 0; } }
 void Rig::heldMatrix(const Pose &w, float *o) const {
     int m = main(); float tilt = settings.weaponPitch * 0.0087266f; Quat q = w.q * t.aim[m].q * Quat{std::sin(tilt), 0, 0, std::cos(tilt)}; V3 r = rotate(q, {1, 0, 0}), u = rotate(q, {0, 1, 0}), back = rotate(q, {0, 0, 1}), p = w * t.grip[m].p + back * 0.075f + u * 0.012f;       /* the bone's origin is the wrist, just behind your palm */
+    if (last.weapon == FAMAS && t.handValid[1 - m]) {                       /* rifle: hold the barrel with your other hand to steady it */
+        V3 to = w * t.grip[1 - m].p - w * t.grip[m].p; float d = length(to); if (d > 0.14f && d < 0.65f) { V3 along = to * (1 / d); float c = dot(along, back * -1), k = clampf((c - 0.80f) / 0.12f, 0, 1); if (k > 0) { back = normalize(lerp(back, along * -1, k)); r = normalize(cross(u, back)); u = cross(back, r); } } }
     /* The game's hand bone: barrel along -Y, sights toward +Z. */
     V3 c[3] = {r * -1, back, u}; for (int i = 0; i < 3; i++) { o[i] = c[i].x; o[4 + i] = c[i].y; o[8 + i] = c[i].z; }
     o[3] = p.x * 1000; o[7] = p.y * 1000; o[11] = p.z * 1000; }
@@ -91,7 +93,7 @@ void Rig::compute(HostPad &o) {
     auto dirs = [&](float x, float y) { if (y > 0.5f) buttons |= UP; if (y < -0.5f) buttons |= DOWN; if (x < -0.5f) buttons |= LEFT; if (x > 0.5f) buttons |= RIGHT; };
     if (t.menu || start) buttons |= START;
     if (gameplay) {
-        weapons(true); if (t.primary[m]) buttons |= CIRCLE; if (t.secondary[m]) buttons |= CROSS; if (t.primary[f]) buttons |= TRIANGLE; if (t.secondary[f]) buttons |= SELECT; if (t.stickClick[f]) buttons |= L1; if (t.stickClick[m]) buttons |= R1;
+        weapons(true); if (t.primary[m]) buttons |= CIRCLE; if (t.secondary[m]) buttons |= CROSS; if (t.primary[f]) buttons |= fp ? R1 : TRIANGLE; if (t.secondary[f]) buttons |= SELECT;      /* X: draw or put away the weapon (looking around needs no button here) */ if (t.stickClick[f]) buttons |= L1; if (t.stickClick[m]) buttons |= R1;
         bool items = t.squeeze[f] > 0.5f, arms = t.squeeze[m] > 0.5f; if (items) { o.axis[4] = 32767; dirs(lx, ly); lx = ly = 0; } if (arms) { o.axis[5] = 32767; dirs(rx, ry); if (std::fabs(rx) > 0.5f || std::fabs(ry) > 0.5f) lx = ly = 0; }
         if (fp && last.flags & VR_AIMING && !(last.flags & (VR_INTRUDE | VR_ON_WALL | VR_CLIMB))) lx = ly = 0;                 /* the stick walks instead of turning him (see input) */
         if (cool) cool--;

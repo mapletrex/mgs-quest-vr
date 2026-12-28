@@ -31,7 +31,7 @@ public:
     float takeTouch(int h) { std::lock_guard<std::mutex> g(lock); float b = gear.buzz[h]; gear.buzz[h] = 0; return b; }      /* what your fingers should feel: a click, an edge */
     VrScene last{};                                            /* newest scene header; arrays are not valid here */
 private:
-    Hands gear; float chest = 0; bool chestKnown = false; char tipText[160] = {}, tipKeyText[12] = {}; std::mutex lock; Tracked t; bool have = false, fp = false, wantAlign = true, start = false, back = false, fromScope = false;
+    Hands gear; float chest = 0; bool chestKnown = false; char tipText[160] = {}, tipKeyText[12] = {}; std::mutex lock; Tracked t; bool have = false, fp = false, wantAlign = true, start = false, back = false, fromScope = false, arrived = true;
     /* Where you are = where Snake is + what you asked for and he has not done yet + a small correction that fades out. */
     V3 snake, anchor, asked, predicted, askedAtTick, predictedAtTick, roomAtTick, err; double tickAt = 0, sampled = 0; float tickSpan = 0.0333f, yawErr = 0; int beat = 0, shakes = 0, quit = 0; bool shook = false; V3 swing[2]; float open[2][2] = {{1, 1}, {1, 1}};      /* open: share of movement getting through, per axis and direction */
     V3 travel; float speedNow = 0, yaw = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0, motion = 0, turnLatch = 0, stanceLatch = 0; int virtualStance = 0;

@@ -29,7 +29,8 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
         if (a & ASK_GRAB) for (int h : {0, 1}) hand[h].insert(hand[h].begin(), {"Grip", "Grab the guard", true});
         hand[0].push_back({"Menu", "Pause. Hold: options"}); return; }
     /* big screen */
-    if (fl & VR_CODEC) { O = {{"Stick", "Left, right: tune"}, {"Stick", "Down: saved contacts"}}; M = {{lower(m), "Call, next line"}, {upper(m), "Skip, hang up"}}; }
+    if (fl & VR_CARD) { O = {{"Stick", "Up, down: pick one"}}; M = {{lower(m), "Choose"}, {upper(m), std::string("Cross, the game's X: go back")}}; }
+    else if (fl & VR_CODEC) { O = {{"Stick", "Left, right: tune"}, {"Stick", "Down: saved contacts"}}; M = {{lower(m), "Call, next line"}, {upper(m), "Skip, hang up"}}; }
     else if (fl & VR_SCENE) M = {{upper(m), "Skip the scene"}};
     else if (f.scope && (f.weaponsOpen || f.itemsOpen)) { M = {{"Stick", "Either stick: pick one", true}, {f.weaponsOpen ? upper(m) : upper(o), "Take it"}}; O = {{"Stick", "Either stick: pick one", true}}; }
     else if (f.scope) { M = {{"Hand", "Point to aim"}, {"Trigger", "Pull: fire"}, {lower(m), "Zoom in"}, {upper(m), "Weapons. Hold: put away"}}; O = {{"Stick", "Fine aim"}, {lower(o), "Zoom out"}, {upper(o), "Items"}}; }

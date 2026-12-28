@@ -20,10 +20,10 @@ Pose Rig::worldFrom(double now) const {
 void Rig::align(const VrScene &s) {                /* face the way Snake faces, standing exactly where he stands */
     yaw = wrapPi(fromGameAngle(s.facing) - headHeading()); standing = clampf(t.head.p.y, 0.2f, 2.2f); slowEye = standing;
     extra = standing < 1.3f ? settings.seatedEye - standing : 0;                    /* playing seated */
-    anchor = flat(t.head.p); lift = 0; asked = predicted = err = askedAtTick = predictedAtTick = roomAtTick = {}; if (!fromScope) virtualStance = s.stance; fromScope = false; }
+    anchor = flat(t.head.p); lift = 0; asked = predicted = err = askedAtTick = predictedAtTick = roomAtTick = {}; if (!fromScope) virtualStance = arrived ? s.stance : std::min(virtualStance, (int)s.stance); fromScope = arrived = false; }      /* a scene or a new place can put him on his knees; being knocked over is not how you want to go on */
 void Rig::recenter() { std::lock_guard<std::mutex> g(lock); wantAlign = true; }
 void Rig::scene(const VrScene &s, double now) {
-    std::lock_guard<std::mutex> g(lock); bool was = fp; fp = (s.flags & VR_FIRST_PERSON) != 0; V3 pos{s.player[0] * MM, s.foot * MM, s.player[2] * MM}; bool newStage = have && memcmp(last.stage, s.stage, sizeof s.stage);
+    std::lock_guard<std::mutex> g(lock); bool was = fp; fp = (s.flags & VR_FIRST_PERSON) != 0; V3 pos{s.player[0] * MM, s.foot * MM, s.player[2] * MM}; bool newStage = have && memcmp(last.stage, s.stage, sizeof s.stage); if (newStage || !have || s.flags & (VR_SCENE | VR_LOADING)) arrived = true;
     if (was && last.weapon == s.weapon && s.weapon >= 0 && s.ammo < last.ammo) pulse = std::max(pulse, s.weapon == FAMAS ? 0.55f : 1.f);
     if (was && s.life < last.life) hurt = 1;
     if (s.ask & ASK_TOUCH_LEFT) gear.buzz[0] = 1; if (s.ask & ASK_TOUCH_RIGHT) gear.buzz[1] = 1;
@@ -86,7 +86,7 @@ void Rig::sample(const Tracked &n, double now) {
     /* Fists: a tap that stops short is a knock, a fast one is a punch. */
     for (int i = 0; i < 2; i++) { V3 v = rotate(yawQuat(yaw), t.velocity[i]); float s = t.handValid[i] ? length(v) : 0; Fist &k = fist[i]; if (now < k.rest) { k.peak = 0; continue; }
         if (s > k.peak && s > 0.7f) { k.peak = s; k.dir = v * (1 / s); k.at = now; }
-        bool hard = k.peak > 1.9f && dot(k.dir, rotate(yawQuat(yaw) * t.head.q, {0, 0, -1})) > 0.5f; if (k.peak > 0 && (hard || s < k.peak * 0.45f)) { if (now - k.at < 0.16) { strike = hard ? 2 : 1; strikeAt = handAt(worldFrom(now), i); strikeDir = k.dir; k.rest = now + 0.28; } k.peak = 0; } else if (now - k.at > 0.25) k.peak = 0; }
+        bool hard = k.peak > 1.7f && dot(k.dir, rotate(yawQuat(yaw) * t.head.q, {0, 0, -1})) > 0.5f; if (k.peak > 0 && (hard || s < k.peak * 0.45f)) { if (now - k.at < 0.16) { strike = hard ? 2 : 1; strikeAt = handAt(worldFrom(now), i); strikeDir = k.dir; k.rest = now + 0.28; } k.peak = 0; } else if (now - k.at > 0.25) k.peak = 0; }
     if (fp && last.ride == RIDE_TABLE) { for (int i = 0; i < 2; i++) { V3 s = t.velocity[i]; float l = length(s); if (!t.handValid[i] || l < 0.55f) continue; if (dot(s, swing[i]) < 0 && shakes < 4) shakes++; swing[i] = s * (1 / l); } } else shakes = 0;      /* fighting the straps: every change of direction counts */
     V3 v = rotate(yawQuat(yaw), t.velocity[m]); if (length(v) > length(throwBest) || throwAge++ > 9) { throwBest = v; throwAge = 0; }
     /* Magazines, holsters, pouches. */
@@ -196,7 +196,7 @@ void Rig::pad(HostPad &o) {
     on(t.menu || start, G_START); on(t.primary[m], G_CIRCLE); on(t.secondary[m], G_CROSS); on(t.stickClick[f], G_SELECT); o.axis[0] = axis(t.stickX[f]); o.axis[1] = axis(-t.stickY[f]); o.axis[2] = axis(t.stickX[m]); o.axis[3] = axis(-t.stickY[m]);
     if (scope()) { b &= ~(uint32_t)G_CROSS; on(t.primary[f], G_CROSS); on(aiming() && !fireNow && (readyHold || shotQueued || pulled), G_SQUARE); if (sampled < quickUntil[m]) { b |= G_R1; tapWeapon = 0; } if (sampled < quickUntil[f]) { b |= G_L1; tapItem = 0; }
         if (choosing()) { int h = std::max(std::fabs(t.stickX[0]), std::fabs(t.stickY[0])) > std::max(std::fabs(t.stickX[1]), std::fabs(t.stickY[1])) ? 0 : 1; b &= ~(uint32_t)(G_CIRCLE | G_CROSS | G_SQUARE); o.axis[window[m] ? 5 : 4] = 32767; o.axis[0] = axis(t.stickX[h]); o.axis[1] = axis(-t.stickY[h]); } }
-    else { on(t.primary[f], G_SQUARE); on(t.secondary[f], have && last.flags & VR_PLAYER && (last.item == 1 || last.item == 12) ? G_L1 : G_TRIANGLE); on(t.squeeze[f] > 0.6f, G_L1); on(t.squeeze[m] > 0.6f, G_R1); if (t.trigger[f] > 0.5f) o.axis[4] = 32767;
+    else { on(t.primary[f], last.flags & VR_CARD ? G_CROSS : G_SQUARE); on(t.secondary[f], have && last.flags & VR_PLAYER && (last.item == 1 || last.item == 12) ? G_L1 : G_TRIANGLE); on(t.squeeze[f] > 0.6f, G_L1); on(t.squeeze[m] > 0.6f, G_R1); if (t.trigger[f] > 0.5f) o.axis[4] = 32767;
         if (t.trigger[m] > 0.5f) { if (last.flags & VR_PLAYER && !(last.flags & (VR_SCENE | VR_CODEC))) b |= G_SQUARE; else o.axis[5] = 32767; } }
     o.buttons = b; }
 float Rig::takePulse(bool &both) { std::lock_guard<std::mutex> g(lock); both = hurt > 0; float p = std::max(pulse, hurt); pulse = hurt = 0; return p; }

@@ -7,7 +7,9 @@ drawing, sound output and disc access.
 **State:** up to version 0.6 the player was thrown into the air as soon as the first level began. The cause was found with a real disc:
 the game reads past the ends of its tables, and the arm64 build had put them in another order (`tools/check_layout.py`). Version 0.7 was
 played by a scripted player on the real first level. For 0.8 that player started 130 points of the story, from the dock to the credits, with the
-story set as it is at that point, and walked, fought and used the gear there. It has not been confirmed on a headset yet.
+story set as it is at that point, and walked, fought and used the gear there. For 0.8.1 the second half was repeated with the second disc in
+(some of its scenes are only there), and the same player fought every boss with the VR weapons or his fists until their life went down.
+It has not been confirmed on a headset yet.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -30,7 +32,7 @@ longer steer. Its walls, guards' hearing and running speed still count.
 - **Gear on your body:** pistol at the hip, long gun over the shoulder, grenades and mines on the chest strap, items on the other side; bring a ration to your mouth, goggles to your eyes, a box over your head. Everything is the game's own model.
 - **Scopes:** hold the PSG1's scope to your eye, other hand on the barrel. The Stinger's marks lie on what you really see.
 - **Rappel, jeep, torture and the last fight** are first person too, with controls of their own. Lift buttons are pressed with a finger.
-- **By hand:** crouch, lie down, lean and step for real; punch; rap on walls; swing to throw. The FAMAS steadies with your second hand.
+- **By hand:** crouch, lie down, lean and step for real; punch (the third in a row knocks him down); rap on walls; swing to throw. The FAMAS steadies with your second hand.
 - **Your arms are the game's own model**, read from your disc, with each palm on the middle of yours and the elbows worked out from there. The body is under you too (optional).
 - **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
 - **Radar** on the back of the forearm; its map lines up with the world.

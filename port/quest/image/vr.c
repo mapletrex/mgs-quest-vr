@@ -191,7 +191,9 @@ void *__wrap_NewCinemaScreenSet(int name, int where, int argc, char **argv) { re
 /* The game walks or climbs him somewhere by itself: out of the water at the very start, into a lift, through a door. That is a scene to watch, from its
  * own camera. You become Snake when he is really yours, on his feet; a short nudge in the middle of play does not take the view away. */
 static int Entering(void);
-static int Scripted(void) { if (PanelState() != PANEL_NONE || Entering()) return 0; return (bars && !OrdinarySnake()) || (GM_PlayerControl->r_sphere < 0 && (GM_PlayerStatus & PLAYER_ACT_ONLY)) || (GM_GameStatus & STATE_PADRELEASE) || (GM_PlayerStatus & PLAYER_PAD_OFF); }
+/* Hit hard, the tank rolling over him: for a second the pad is dead, but that is no scene. You lie there and see it. */
+static int Bowled(void) { return OrdinarySnake() && GM_PlayerStatus & (PLAYER_DAMAGED | PLAYER_DOWNED) && GM_Vitality > 0 && !GM_GameOverTimer; }
+static int Scripted(void) { if (PanelState() != PANEL_NONE || Entering()) return 0; return (bars && !OrdinarySnake()) || (GM_PlayerControl->r_sphere < 0 && (GM_PlayerStatus & PLAYER_ACT_ONLY)) || (GM_GameStatus & STATE_PADRELEASE) || ((GM_PlayerStatus & PLAYER_PAD_OFF) && !Bowled()); }
 static int Watching(void) {
     static CONTROL *whose; static char where[12]; static int busy, calm = 0; const char *n = GM_GetArea(0); if (!n) n = "";
     if (VrTestPlayer()) return 0;
@@ -219,7 +221,7 @@ static int FirstPersonAllowed(void) {
 static int Foot(CONTROL *c) {
     int own = c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); if (!OrdinarySnake() || !sna_800ABBA0 || c->r_sphere <= 0 || c->levels[0] < -30000) return own;
     return (c->grounded & 1) || (own - c->levels[0] < 350 && own - c->levels[0] > -350) ? c->levels[0] : own; }
-static unsigned touched; static int radar_flags, codec_open; static void Situation(void); static void Skeleton(void);
+static unsigned touched; static int radar_flags, codec_open, card_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
 static void Capture(int which) {
     DG_CHANL *ch = &DG_Chanls[1]; CONTROL *c = GM_PlayerControl; static int was;
@@ -256,7 +258,7 @@ static void Capture(int which) {
         PropsLight(parts, quads, scene.n_quads, scene.arm[1].fore); Props(&scene, &input, parts, quads, MAX_PARTS, MAX_QUADS);
         for (int i = ch->prim_index; i < ch->queue_size; i++) if (ch->queue[i]) CapturePrim((DG_PRIM *)ch->queue[i], which); }
     if (DG_UnDrawFrameCount > 0) scene.flags |= VR_LOADING;
-    if (codec_open) scene.flags |= VR_CODEC;
+    if (codec_open) scene.flags |= VR_CODEC; if (card_open) { card_open--; scene.flags |= VR_CARD; }
     if (GM_GameStatus & (STATE_DEMO | STATE_PADDEMO)) scene.flags |= VR_SCENE;
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
     if (fp && PanelState() == PANEL_CHOOSING) scene.flags |= VR_PANEL;
@@ -333,6 +335,14 @@ static SnaInitWork *Sna(void) { return sna_800ABBA0 && GM_PlayerBody == &sna_800
 static int In(const void *const *l) { SnaInitWork *w = Sna(); if (w) for (; *l; l++) if ((void *)w->field_9B8_fn_anim == *l) return 1; return 0; }
 static int Holding(void) { static const void *const l[] = {sna_anim_choke_80058E88, sna_anim_choke_drag_80059054, sna_anim_choke_rechoke_80058EF4, 0}; return In(l); }
 static int Settled(void) { static const void *const l[] = {sna_anim_idle_8005275C, sna_anim_crouch_800527DC, sna_anim_prone_idle_800528BC, sna_anim_prone_move_800529C0, sna_anim_run_begin_80053B88, sna_anim_run_8005292C, 0}; return In(l); }
+/* On the pad he punches, punches and kicks if the button comes again within a fifth of a second. No fist is that quick, so here every punch of yours
+ * lands by itself, one that comes a little early waits its turn, and the third in a row has the force of the kick. */
+static int row, row_at, heavy, queued; static int Punching(void) { static const void *const l[] = {sna_anim_punch_80058C10, 0}; return In(l); }
+static unsigned Fist(void) { row = GV_Time - row_at < 40 ? row + 1 : 1; row_at = GV_Time; heavy = row >= 3 ? 10 : 0; if (heavy) row = 0; return PAD_CIRCLE; }
+void __real_GM_SetPowerTarget(TARGET *t, int mode, int how, int life, int faint, SVECTOR *force);
+void __wrap_GM_SetPowerTarget(TARGET *t, int mode, int how, int life, int faint, SVECTOR *force) {
+    char *me = (char *)GM_PlayerControl; int mine = me && (char *)t > me && (char *)t < me + 4096; SVECTOR far_; if (heavy && how == 3 && mine && (Punching() || scene.ride == RIDE_FIGHT)) { heavy = 0; how = 4; faint = 3; far_ = *force; far_.vx *= 2; far_.vz *= 2; force = &far_; }
+    __real_GM_SetPowerTarget(t, mode, how, life, faint, force); }
 static int Tilting(void) { static const void *const l[] = {sna_anim_prone_begin_80053BE8, sna_anim_prone_standup_80053D74, 0}; return In(l); }
 SNA(sna_anim_enter_duct_80053E9C); static int Entering(void) { static const void *const l[] = {sna_anim_enter_duct_80053E9C, 0}; return OrdinarySnake() && In(l); }      /* he crawls into a vent by himself: you go in with him */
 static int Free(void) {
@@ -450,6 +460,9 @@ static void Situation(void) {
     { static int alone; if (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE && !input.second_port) { if (++alone > 1800 && alone % 2700 < 330) ask |= ASK_PORT; } else alone = 0; }      /* he reads what comes in on port 1 */
     if (GM_O2 < 700 && GM_Items[IT_GasMask] > 0 && GM_Item != IT_GasMask) ask |= ASK_GAS;
     scene.ask = ask | touched; touched = 0; }
+int __real_menu_radio_do_file_mode(void *work, void *pad), __real_menu_radio_8004D334(void *pad);      /* the list of saved games, by Codec and from the title */
+int __wrap_menu_radio_do_file_mode(void *work, void *pad) { card_open = 3; return __real_menu_radio_do_file_mode(work, pad); }
+int __wrap_menu_radio_8004D334(void *pad) { card_open = 3; return __real_menu_radio_8004D334(pad); }
 void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_open = on; __real_MgsVideoCodec(on); }
 
 /* Which pieces of his model are the arms? The right hand is always piece 4; the rest follows from how the pieces hang together. */
@@ -495,13 +508,19 @@ void __wrap_GV_UpdatePadSystem(void) {
     { const char *n = GM_GetArea(0); if (n && !strncmp(n, "change", 6) && GV_Time % 45 == 44) for (int i = 0; i < 4; i += 2) GV_PadData[i].press |= PAD_START, GV_PadData[i].status |= PAD_START; }      /* the second disc puts itself in; nobody has to find out which button says so */
     if (Active() && scene.ride && GM_PlayerControl && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO))) {
         static unsigned before; static int turn, sent; unsigned b = input.buttons; int dir = scene.ride == RIDE_FIGHT ? input.push : -1, h = 0;
-        if (scene.ride == RIDE_FIGHT && input.strike) b |= PAD_CIRCLE;
+        if (scene.ride == RIDE_FIGHT && !(GM_PlayerStatus & (PLAYER_DAMAGED | PLAYER_DOWNED))) { if (GM_PlayerStatus & PLAYER_ATTACK || before & PAD_CIRCLE) queued = input.strike == 2 ? 10 : queued ? queued - 1 : 0; else if (input.strike == 2 || queued) { queued = 0; b |= Fist(); } } else queued = 0;
+        if (scene.ride == RIDE_FIGHT) {      /* he gets up like the ordinary Snake below, and hits where you look instead of where he last walked: from there the game's own pull towards the other man takes over */
+            static int down; if (GM_PlayerStatus & PLAYER_DOWNED && GM_Vitality > 0 && !GV_PauseLevel) { down++; b = ((down > 10 && (b || input.push >= 0)) || down > 60) && down & 1 ? PAD_UP : 0; } else down = 0;
+            if (b & ~before & PAD_CIRCLE && !(GM_PlayerStatus & (PLAYER_DAMAGED | PLAYER_DOWNED | PLAYER_ATTACK | PLAYER_GROUND | PLAYER_PAD_OFF))) GM_PlayerControl->rot.vy = GM_PlayerControl->turn.vy = input.head_dir & 4095; }
         if (GM_GameStatus & STATE_PADRELEASE) b = scene.ride == RIDE_TABLE ? b & PAD_CROSS : 0, dir = -1;      /* skipping what is being said */
         if (scene.ride == RIDE_JEEP) {                            /* the gun follows a stick, slowly: push it until it points where you point */
             int now_ = GM_PlayerControl->rot.vy & 4095, off = ((now_ - turn + 2048) & 4095) - 2048; if (off > 500 || off < -500 || GV_Time - sent > 5) turn = now_; sent = GV_Time;
             int want = ((input.heading - turn + 2048) & 4095) - 2048; h = -4 * want; h = h > 124 ? 124 : h < -128 ? -128 : h; if (h > -4 && h < 4) h = 0; turn = (turn - h / 4) & 4095; }
         for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = !(i & 1); p->status = on ? b : 0; p->press = on ? b & ~before : 0; p->release = on ? before & ~b : 0; p->quick = 0; p->dir = on ? dir : -1;
             if (scene.ride == RIDE_JEEP && on) { p->analog = 2; p->left_dx = h < 0 ? 64 + h / 2 : h > 0 ? 192 + h / 2 : 128; p->left_dy = 128; } }
+#ifdef VR_TRACE
+        if (scene.ride == RIDE_FIGHT && (b || GV_Time % 30 == 0)) printf("[fight] %d pad %x press %x strike %d status %x pause %d turn %d head %d\n", GV_Time, b, GV_PadData[0].press, input.strike, GM_PlayerStatus, GV_PauseLevel, GM_PlayerControl->rot.vy, input.head_dir);
+#endif
         before = b; }
     else if (Active() && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO)) && GM_PlayerControl) {
         static unsigned before; unsigned b = input.buttons; int crawl, dir = -1, pushing = input.step[0] * input.step[0] + input.step[1] * input.step[1] > 9;
@@ -513,7 +532,8 @@ void __wrap_GV_UpdatePadSystem(void) {
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }
             else if (GM_PlayerStatus & PLAYER_CAUTION) dir = -1;                             /* come away from the wall */
             else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.stance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it. Going down starts from standing still: at a run he would dive flat on his face */
-            if (input.strike && Settled()) { if (scene.ask & ASK_ACTION) b |= PAD_CIRCLE; else if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= PAD_CIRCLE; }
+            if (input.strike && Settled()) { if (scene.ask & ASK_ACTION) b |= PAD_CIRCLE; else if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= Fist(); }
+            else if (Punching() && (input.strike == 2 || queued)) queued = input.strike == 2 ? 10 : queued - 1; else if (queued && Settled() && GM_Weapon < 0) { queued = 0; b |= Fist(); } else if (queued) queued--;
             if ((b & ~before & PAD_CIRCLE) && (scene.ask & ASK_KNOCK) && !(scene.ask & (ASK_ACTION | ASK_GRAB)) && GM_Weapon != WP_C4) { float at[3] = {GM_PlayerControl->mov.vx, GM_PlayerControl->mov.vy, GM_PlayerControl->mov.vz}, d[3] = {rsin(input.heading) / 4096.f, 0, rcos(input.heading) / 4096.f}; if (Knock(at, d, 750)) b &= ~PAD_CIRCLE; } }
         b = PanelTick(&input, b, &touched);
         /* Knocked to the floor he waits for a fresh press of anything on the old pad. Pushing a stick or any button gets you up here, and so does waiting a moment. */

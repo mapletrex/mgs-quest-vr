@@ -311,11 +311,11 @@ static int Room(CONTROL *c, SVECTOR *p, SVECTOR *v) {                           
     SVECTOR at = *p, near[2]; if (HZD_NearHazardCheck(c->map->hzd, &at, 500, HZD_CHK_SEGMENT, c->seg_flag) <= 0) return 500;
     HZD_GetNearVector(near); *v = near[0]; v->vy = 0; return SquareRoot0(near[0].vx * near[0].vx + near[0].vz * near[0].vz); }
 static int Ground(CONTROL *c, int x, int y, int z, int *level) { SVECTOR p = {x, y, z}; int l[2]; if (!(HZD_LevelHazardCheck(c->map->hzd, &p, HZD_CHK_FLOOR) & 1)) return 0; HZD_GetLevelHeight(l); *level = l[0]; return 1; }
-static int Fits(CONTROL *c, SVECTOR *from, SVECTOR *to, int radius, int had) {                 /* may he stand there, coming from here? */
+static int Fits(CONTROL *c, SVECTOR *from, SVECTOR *to, int radius, int had) {                 /* may he stand there, coming from here? He steps onto anything up to 75 cm high, as in the game: that is the way out of the harbour water */
     SVECTOR v; int room = Room(c, to, &v), level; if (room < radius - 25 && room < had) return 0;      /* already squeezed in: only ways out */
     if ((from->vx != to->vx || from->vz != to->vz) && HZD_OnlineHazardCheck(c->map->hzd, from, to, HZD_CHK_SEGMENT, c->seg_flag)) return 0;
     if (!Ground(c, to->vx, c->mov.vy, to->vz, &level)) return 0;
-    return level < c->levels[0] + 600 || c->levels[0] < -30000; }
+    return level < c->levels[0] + 760 || c->levels[0] < -30000; }
 static void Walk(CONTROL *c, const int *want, SVECTOR *end) {
     SVECTOR p = c->mov; int radius = c->r_sphere > 450 ? 450 : c->r_sphere, far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), n = far_ / 40 + 1, level, spare = 90; if (c->hzd_height != -0x7fff) p.vy = c->hzd_height;
     int known = Ground(c, p.vx, c->mov.vy, p.vz, &level); if (c->levels[0] < -30000) p.vy = c->mov.vy - c->height + 750;
@@ -477,7 +477,7 @@ void __wrap_GV_UpdatePadSystem(void) {
 #ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
     if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
     if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
-    if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
+    if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
     if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
 #endif
     if (GM_lpfnPlayerActControl != Drive) other_control = GM_lpfnPlayerActControl;

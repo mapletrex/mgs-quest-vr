@@ -12,6 +12,7 @@
 #include "mgs_video.h"
 #include "mgs_radar.h"
 #include "libhzd/libhzd.h"
+#include "strcode.h"
 #include "../vr_shared.h"
 #include "transport.h"
 #include "chara/snake/sna_init.h"
@@ -190,7 +191,8 @@ static void Capture(int which) {
             | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | (GV_PauseLevel ? VR_MENU : 0)
             | (GM_Weapon == WP_Socom ? VR_RELEASE_FIRE : 0) | radar_flags;
         radar_flags = 0;
-        scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = c->mov.vy - (OrdinarySnake() && sna_800ABBA0 ? c->height : GM_PlayerBody->height); scene.facing = c->rot.vy & 4095;
+        scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = OrdinarySnake() && sna_800ABBA0 && c->r_sphere > 0 && (c->grounded & 1) ? c->levels[0] : c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); scene.facing = c->rot.vy & 4095;
+        scene.ceiling = c->levels[1];
         scene.stance = stance; scene.weapon = GM_Weapon; scene.item = GM_Item; scene.ammo = GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0; scene.magazine = GM_Magazine;
         scene.life = GM_Vitality; scene.life_max = GM_VitalityMax;
     }
@@ -274,9 +276,25 @@ static int Free(void) {
 
 /* Through a scope the view is the game's own; turning your hand turns it. */
 static int Steering(void) { return input.enabled && input.steer && (GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & PLAYER_ATTACK) && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
+/* Whatever goes wrong, he never leaves the level: no shove through a wall, no drop into nothing. */
+static SVECTOR good; static MAP *good_map; static int good_known, lost;
+static int Moved(CONTROL *c) { for (int i = 0; i < c->n_msg; i++) if (c->msg[i].message[0] == HASH_MOVE2 || c->msg[i].message[0] == HASH_MAP) return 1; return 0; }
+static void Guard(CONTROL *c, SVECTOR *from, int asked) {
+    int dx = c->mov.vx - from->vx, dz = c->mov.vz - from->vz, went = SquareRoot0(dx * dx + dz * dz), cap = asked + 70, fix = 0; void *hzd = c->map->hzd;
+    if (Moved(c)) good_known = lost = 0;                                                    /* lifts and doors may put him anywhere */
+    else if (went > cap) { c->mov.vx = from->vx + dx * cap / went; c->mov.vz = from->vz + dz * cap / went; fix = 1; }      /* pushed out of a tight corner: gently */
+    int floor_ = HZD_LevelHazardCheck(hzd, &c->mov, HZD_CHK_FLOOR) & 1;
+    if (!floor_) { lost++; if (good_known && good_map == c->map) { SVECTOR back = *from; if (lost == 1 && (HZD_LevelHazardCheck(hzd, &back, HZD_CHK_FLOOR) & 1)) c->mov = back; else c->mov = good; fix = 1; printf("[vr] rescue: no ground at %d %d %d, back to %d %d %d\n", from->vx, from->vy, from->vz, c->mov.vx, c->mov.vy, c->mov.vz); } }
+    else { lost = 0; if (c->grounded & 1) { good = c->mov; good_map = c->map; good_known = 1; } }
+    if (fix) { HZD_LevelHazardCheck(hzd, &c->mov, HZD_CHK_FLOOR); DG_SetPos2(&c->mov, &c->rot); } }
+static SVECTOR trail[8]; static MAP *trail_map[8]; static int trail_n;
+static void Unstick(CONTROL *c) {                                                           /* asked for in the options: a step or two back in time */
+    if (trail_n && trail_map[(trail_n - 1) & 7] == c->map) { int k = trail_n > 7 ? trail_n - 7 : 0; while (trail_map[k & 7] != c->map) k++; c->mov = trail[k & 7]; trail_n = k + 1; printf("[vr] unstick: to %d %d %d\n", c->mov.vx, c->mov.vy, c->mov.vz); } }
 static int touching, touch_dir;                                       /* the wall you are standing against */
 static int Drive(GV_ACT *a) {
     CONTROL *c = GM_PlayerControl; scene.granted[0] = scene.granted[1] = 0;
+    if (c && input.unstick && c->map) Unstick(c);
+    if (c && good_known && good_map == c->map && !(GV_Time & 63)) { trail[trail_n & 7] = good; trail_map[trail_n & 7] = c->map; trail_n++; }
     if (c && Steering()) { c->turn.vy = (c->turn.vy + input.steer_yaw) & 4095; int x = c->turn.vx + input.steer_pitch; c->turn.vx = x < -512 ? -512 : x > 512 ? 512 : x; return Usual(a); }
     if (!Active() || !c || c->r_sphere < 0 || !Free()) return Usual(a);
     int own = c->step.vx * c->step.vx + c->step.vz * c->step.vz;                            /* learn how fast he runs, so guards and timers stay fair */
@@ -284,8 +302,12 @@ static int Drive(GV_ACT *a) {
     if (!(GM_PlayerStatus & PLAYER_CAUTION)) c->rot.vy = c->turn.vy = input.heading;
     static float left[2]; int want[2], before[2] = {c->mov.vx, c->mov.vz};                  /* carry fractions of a millimetre over */
     for (int k = 0; k < 2; k++) { float w = input.step[k] + left[k]; w = w > 330 ? 330 : w < -330 ? -330 : w; want[k] = (int)w; left[k] = w - want[k]; }
-    c->step.vx = want[0]; c->step.vz = want[1];
+    /* Short steps, so the game never has to guess which side of a wall you came from. */
+    { int far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]); if (far_ > 210) { want[0] = want[0] * 210 / far_; want[1] = want[1] * 210 / far_; } }
+    c->step.vx = want[0]; c->step.vz = want[1]; SVECTOR from = c->mov; int trap = c->skip_flag & CTRL_SKIP_TRAP; c->skip_flag |= CTRL_SKIP_TRAP;      /* nothing may be triggered from a place he is not allowed to be */
     if (!Usual(a)) GM_ActControl(c);
+    c->skip_flag = (c->skip_flag & ~CTRL_SKIP_TRAP) | trap; Guard(c, &from, SquareRoot0(want[0] * want[0] + want[1] * want[1]));
+    if (!trap) { c->evt.coord = c->mov; c->evt.coord.pad = c->rot.vy; HZD_EnterTrap(c->map->hzd, &c->evt); }
     touching = c->n_touches > 0; if (touching) touch_dir = GV_VecDir2(&c->vecs[0]);
     if (GM_Weapon != WP_C4) c->n_touches = 0;                                                /* no pressing yourself flat by accident; only charges need a wall at your back */
     for (int k = 0; k < 2; k++) { int moved = (k ? c->mov.vz : c->mov.vx) - before[k], w = want[k]; scene.granted[k] = w > 0 ? (moved < 0 ? 0 : moved > w ? w : moved) : (moved > 0 ? 0 : moved < w ? w : moved); }
@@ -332,12 +354,17 @@ void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_ope
 /* Which pieces of his model are the arms? The right hand is always piece 4; the rest follows from how the pieces hang together. */
 static void Vec(const DG_MDL *m, float *o) { o[0] = m->tx; o[1] = m->ty; o[2] = m->tz; }
 static int Up(const DG_OBJS *o, int i) { int p = o->objs[i].model->parent; return p < 0 || p == i || p >= o->n_models ? -1 : p; }
+static float Near(float v, float m) { return v > m ? m : v < -m ? -m : v; }
+static void Extent(const DG_MDL *m, int *lo, int *hi) {
+    for (int k = 0; k < 3; k++) lo[k] = 32000, hi[k] = -32000;
+    for (int i = 0; i < m->n_verts; i++) { const SVECTOR *v = &m->verts[i]; int p[3] = {v->vx, v->vy, v->vz}; for (int k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; } }
+    if (m->n_verts <= 0) for (int k = 0; k < 3; k++) lo[k] = -40, hi[k] = 40; }
 static void Arm(const DG_OBJS *o, VrArm *a, int hand) {
     a->hand = hand; a->fore = Up(o, hand); a->upper = a->fore < 0 ? -1 : Up(o, a->fore); if (a->upper < 0) { a->hand = -1; return; }
     const DG_MDL *h = o->objs[hand].model; Vec(o->objs[a->upper].model, a->shoulder); Vec(o->objs[a->fore].model, a->elbow); Vec(h, a->wrist);
-    float len = -(float)h->ly; if (len < 60) len = 60; if (len > 260) len = 260;
-    a->palm[0] = (h->lx + h->ux) * 0.5f; a->palm[1] = -(20 + 0.36f * len); a->palm[2] = (h->lz + h->uz) * 0.5f;
-    { const DG_MDL *f = o->objs[a->fore].model; float x = f->ux > -f->lx ? f->ux : -f->lx, z = f->uz > -f->lz ? f->uz : -f->lz; a->thick = x > z ? x : z; } }
+    int lo[3], hi[3]; Extent(h, lo, hi); float len = -(float)lo[1]; if (len < 60) len = 60; if (len > 260) len = 260;      /* measured from the corners themselves */
+    a->palm[0] = Near((lo[0] + hi[0]) * 0.5f, 35); a->palm[1] = -(20 + 0.36f * len); a->palm[2] = Near((lo[2] + hi[2]) * 0.5f, 35);
+    { Extent(o->objs[a->fore].model, lo, hi); float x = hi[0] > -lo[0] ? hi[0] : -lo[0], z = hi[2] > -lo[2] ? hi[2] : -lo[2]; a->thick = x > z ? x : z; } }
 static void Skeleton(void) {
     DG_OBJS *o = PlayerObjs(); static DG_DEF *known; scene.player_object = (uint32_t)o; scene.root_turn = GM_PlayerControl->rot.vy & 4095; if (o->def == known) return;
     known = o->def; scene.arm[0].hand = scene.arm[1].hand = scene.leg[0].hand = scene.leg[1].hand = scene.torso = scene.neck = scene.head_piece = -1; if (o->n_models < 7) return;
@@ -360,7 +387,7 @@ static int StanceButton(int *crawl) {
     if (cool) return 0;
     cool = s == 2 ? 24 : 9; return PAD_CROSS; }
 void __wrap_GV_UpdatePadSystem(void) {
-    host_vr_input(&input);
+    scene.granted[0] = scene.granted[1] = 0; host_vr_input(&input);
     VrTest();
     __real_GV_UpdatePadSystem();
     if (Active() && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO)) && GM_PlayerControl) {

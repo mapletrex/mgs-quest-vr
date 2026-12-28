@@ -1,0 +1,37 @@
+#include "controller.h"
+#define CGLTF_IMPLEMENTATION
+#include "cgltf.h"
+#include "basisu_transcoder.h"
+static const char *VS = R"(layout(location=0) in vec3 a_p; layout(location=1) in vec3 a_n; layout(location=2) in vec2 a_uv; uniform mat4 u_vp, u_m; out vec3 v_n; out vec2 v_uv; void main() { v_n = mat3(u_m) * a_n; v_uv = a_uv; gl_Position = u_vp * u_m * vec4(a_p, 1.0); })";
+static const char *FS = R"(in vec3 v_n; in vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_c; layout(location=0) out vec4 o; void main() { vec4 c = texture(u_tex, v_uv) * u_c; vec3 n = normalize(v_n); float l = 0.62 + 0.38 * max(dot(n, normalize(vec3(0.3, 0.9, 0.35))), 0.0) + 0.12 * max(n.z, 0.0); o = vec4(c.rgb * l * c.a, c.a); })";
+static GLuint program() { static GLuint p = 0; if (!p) p = makeProgram(VS, FS); return p; }
+static GLuint plain() { static GLuint t = 0; if (!t) { uint32_t w = ~0u; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &w); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); } return t; }
+static GLuint picture(const cgltf_texture *t) {
+    const cgltf_image *im = t ? t->basisu_image ? t->basisu_image : t->image : nullptr; if (!im || !im->buffer_view) return 0;
+    const uint8_t *d = (const uint8_t *)im->buffer_view->buffer->data + im->buffer_view->offset; uint32_t n = (uint32_t)im->buffer_view->size; static bool once = (basist::basisu_transcoder_init(), true); (void)once;
+    basist::ktx2_transcoder k; if (!k.init(d, n) || !k.start_transcoding()) return 0;
+    uint32_t level = 0, w = k.get_width(), h = k.get_height(); while (level + 1 < k.get_levels() && std::max(w, h) >> level > 2048) level++;
+    w = std::max(1u, w >> level); h = std::max(1u, h >> level); if (std::max(w, h) > 4096) return 0; std::vector<uint32_t> px((size_t)w * h); if (!k.transcode_image_level(level, 0, 0, px.data(), (uint32_t)px.size(), basist::transcoder_texture_format::cTFRGBA32)) return 0;
+    GLuint g; glGenTextures(1, &g); glBindTexture(GL_TEXTURE_2D, g); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data()); glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); return g; }
+bool ControllerModel::load(const void *glb, size_t size) {
+    cgltf_options o{}; cgltf_data *d = nullptr; if (cgltf_parse(&o, glb, size, &d) != cgltf_result_success) return false;
+    if (cgltf_load_buffers(&o, d, nullptr) != cgltf_result_success || cgltf_validate(d) != cgltf_result_success) { cgltf_free(d); return false; }
+    std::vector<std::pair<const cgltf_texture *, GLuint>> seen; std::vector<Piece> made; low = {9, 9, 9}; high = {-9, -9, -9};
+    for (size_t i = 0; i < d->nodes_count; i++) { const cgltf_node &node = d->nodes[i]; if (!node.mesh) continue; float world[16]; cgltf_node_transform_world(&node, world);
+        std::vector<M4> bones; if (node.skin) for (size_t j = 0; j < node.skin->joints_count; j++) { M4 a, b; cgltf_node_transform_world(node.skin->joints[j], a.m); if (node.skin->inverse_bind_matrices) cgltf_accessor_read_float(node.skin->inverse_bind_matrices, j, b.m, 16); bones.push_back(a * b); }
+        for (size_t p = 0; p < node.mesh->primitives_count; p++) { const cgltf_primitive &r = node.mesh->primitives[p]; if (r.type != cgltf_primitive_type_triangles) continue; const cgltf_accessor *P = nullptr, *N = nullptr, *U = nullptr, *J = nullptr, *W = nullptr;
+            for (size_t a = 0; a < r.attributes_count; a++) { auto &x = r.attributes[a]; if (x.type == cgltf_attribute_type_position) P = x.data; if (x.type == cgltf_attribute_type_normal) N = x.data; if (x.type == cgltf_attribute_type_texcoord && !x.index) U = x.data; if (x.type == cgltf_attribute_type_joints && !x.index) J = x.data; if (x.type == cgltf_attribute_type_weights && !x.index) W = x.data; }
+            if (!P || P->count > 400000) continue;
+            std::vector<float> v(P->count * 8); for (size_t k = 0; k < P->count; k++) { float q[3] = {}, n[3] = {0, 1, 0}, u[2] = {}, w[4] = {}; cgltf_uint j[4] = {}; cgltf_accessor_read_float(P, k, q, 3); if (N) cgltf_accessor_read_float(N, k, n, 3); if (U) cgltf_accessor_read_float(U, k, u, 2);
+                M4 m; memcpy(m.m, world, 64); if (!bones.empty() && J && W) { cgltf_accessor_read_uint(J, k, j, 4); cgltf_accessor_read_float(W, k, w, 4); memset(m.m, 0, 64); for (int c = 0; c < 4; c++) if (j[c] < bones.size()) for (int e = 0; e < 16; e++) m.m[e] += bones[j[c]].m[e] * w[c]; }
+                V3 at{m.m[0] * q[0] + m.m[4] * q[1] + m.m[8] * q[2] + m.m[12], m.m[1] * q[0] + m.m[5] * q[1] + m.m[9] * q[2] + m.m[13], m.m[2] * q[0] + m.m[6] * q[1] + m.m[10] * q[2] + m.m[14]}, nn = normalize({m.m[0] * n[0] + m.m[4] * n[1] + m.m[8] * n[2], m.m[1] * n[0] + m.m[5] * n[1] + m.m[9] * n[2], m.m[2] * n[0] + m.m[6] * n[1] + m.m[10] * n[2]});
+                float *o8 = &v[k * 8]; o8[0] = at.x; o8[1] = at.y; o8[2] = at.z; o8[3] = nn.x; o8[4] = nn.y; o8[5] = nn.z; o8[6] = u[0]; o8[7] = u[1]; low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)}; high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)}; }
+            std::vector<uint32_t> ix(r.indices ? r.indices->count : P->count); for (size_t k = 0; k < ix.size(); k++) { ix[k] = r.indices ? (uint32_t)cgltf_accessor_read_index(r.indices, k) : (uint32_t)k; if (ix[k] >= P->count) ix[k] = 0; }
+            Piece g; if (r.material) { auto &c = r.material->pbr_metallic_roughness; const cgltf_texture *t = c.base_color_texture.texture; if (r.material->has_pbr_metallic_roughness) for (int e = 0; e < 4; e++) { float f = c.base_color_factor[e]; g.colour[e] = e < 3 ? std::pow(std::max(f, 0.f), 1 / 2.2f) : f; } g.blend = r.material->alpha_mode == cgltf_alpha_mode_blend; if (t) { for (auto &s : seen) if (s.first == t) g.tex = s.second; if (!g.tex) { g.tex = picture(t); seen.push_back({t, g.tex}); } } }
+            g.count = (int)ix.size(); glGenVertexArrays(1, &g.vao); glBindVertexArray(g.vao); glGenBuffers(1, &g.vbo); glBindBuffer(GL_ARRAY_BUFFER, g.vbo); glBufferData(GL_ARRAY_BUFFER, v.size() * 4, v.data(), GL_STATIC_DRAW); glGenBuffers(1, &g.ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, ix.size() * 4, ix.data(), GL_STATIC_DRAW);
+            for (int e = 0; e < 3; e++) { glEnableVertexAttribArray(e); glVertexAttribPointer(e, e < 2 ? 3 : 2, GL_FLOAT, GL_FALSE, 32, (void *)(size_t)(e * 12)); } glBindVertexArray(0); made.push_back(g); } }
+    cgltf_free(d); if (made.empty()) return false; pieces = made; return true; }
+void ControllerModel::draw(const Lit &at) const {
+    GLuint p = program(); glUseProgram(p); glUniformMatrix4fv(uloc(p, "u_vp"), 1, GL_FALSE, at.viewProj.m); glUniformMatrix4fv(uloc(p, "u_m"), 1, GL_FALSE, at.model.m); glUniform1i(uloc(p, "u_tex"), 0); glActiveTexture(GL_TEXTURE0); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    for (int pass = 0; pass < 2; pass++) for (auto &g : pieces) if (g.blend == (pass == 1)) { glBindTexture(GL_TEXTURE_2D, g.tex ? g.tex : plain()); glUniform4fv(uloc(p, "u_c"), 1, g.colour); glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
+    glBindVertexArray(0); glDisable(GL_BLEND); }

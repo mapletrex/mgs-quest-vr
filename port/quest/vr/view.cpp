@@ -38,6 +38,7 @@ void Viewer::begin(double now, const Tracked &tracked) {
         promptAlpha += ((guide.prompt.text.empty() || optionsOpen ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
     /* Leaning through a wall must not show the other side. */
     float target = 0; if (first) { if (f.outside > 0.55f || world->headBlocked(f.body, head)) target = 1; } dark += (target - dark) * clampf(dt / 0.08f, 0, 1); }
+void Viewer::drawPad(const EyeView &v, int h) { if (pad[h].ready()) pad[h].draw({v.proj * v.view, toMat(t.grip[h])}); else world->drawController(v, toMat(t.grip[h]), t.trigger[h], h == 0); }
 void Viewer::eye(const Pose &e, const Fov &fov) {
     glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     EyeView stage{toMat(inverse(e)), projection(fov, 0.03f, 150)}; bool first = firstPerson(); int m = rig->main();
@@ -46,7 +47,7 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     else { world->drawRoom(stage);
         if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = p.w * screen.shape; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
         }
-    if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawController(stage, toMat(t.grip[i]), t.trigger[i], i == 0);      /* in first person your hands are part of the world */
+    if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) drawPad(stage, i);      /* in first person your hands are part of the world */
     if (first && haveHud && hud.on) {
         bool menus = f.weaponsOpen || f.itemsOpen; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
         const float W = 1.36f, H = W * 0.75f; auto part = [&](float x0, float y0, float x1, float y1) { Panel q = p; q.u0 = x0 / 320; q.u1 = x1 / 320; q.v0 = y0 / 240; q.v1 = y1 / 240; q.w = W * (q.u1 - q.u0); q.h = H * (q.v1 - q.v0); q.curve = 0; Pose at = panel * Pose{{}, {((q.u0 + q.u1) / 2 - 0.5f) * W, (0.5f - (q.v0 + q.v1) / 2) * H, 0}}; world->drawPanel(stage, toMat(at), q); };
@@ -65,5 +66,5 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     auto words = [&](TextPanel &tp, const Pose &at, float w, float used, float a) { Panel p; p.tex = tp.tex; p.v1 = used; p.w = w; p.h = w * tp.h * used / tp.w; p.alpha = a; p.onTop = true; world->drawPanel(stage, toMat(at), p); };
     if (textReady && promptAlpha > 0.02f && first && !front) { V3 d = normalize(flatten(panel.p - t.head.p)); float a = headingOf(d); words(prompt, {yawQuat(a + 3.14159265f) * Quat{std::sin(-0.07f), 0, 0, std::cos(-0.07f)}, t.head.p + d * 1.2f + V3{0, -0.20f, 0}}, 1.0f, 1, promptAlpha); }
     if (front) { Panel p; p.tex = front->tex; p.w = 1.15f; p.h = p.w * front->h / front->w; p.u1 = p.v1 = 1; p.onTop = true; world->drawPanel(stage, toMat(menuAt), p);
-        if (first) for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawController(stage, toMat(t.grip[i]), t.trigger[i], i == 0); }
+        if (first) for (int i = 0; i < 2; i++) if (t.handValid[i]) drawPad(stage, i); }
     if (textReady) for (int h = 0; h < 2; h++) if (labelAlpha[h] > 0.02f && t.handValid[h]) { float used = std::min(1.f, (labelText[h].size() * 56 + 4.f) / label[h].h); words(label[h], besideHand(h), 0.185f, used, labelAlpha[h] * 0.95f); } }

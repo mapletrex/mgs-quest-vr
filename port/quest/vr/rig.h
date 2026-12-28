@@ -7,9 +7,9 @@
 struct Tracked {                                  /* one sample, in the play-space's own coordinates (metres, floor at 0); hands: 0 left, 1 right */
     bool headValid = false; Pose head; bool handValid[2] = {false, false}; Pose grip[2], aim[2]; V3 velocity[2];
     float stickX[2] = {}, stickY[2] = {}, trigger[2] = {}, squeeze[2] = {}; bool touch[2] = {}, stickClick[2] = {}, primary[2] = {}, secondary[2] = {}, menu = false; };
-struct RigSettings { bool snapTurn = true; float snapDegrees = 30, turnSpeed = 120; bool leftHanded = false, wristRadar = true, smoothTextures = true, gestures = true, bigScreen = false, moveByHand = false, secondPort = false; float seatedEye = 1.65f, heightOffset = 0, weaponPitch = 0, handPitch = 0, speed = 1; };
+struct RigSettings { bool snapTurn = true; float snapDegrees = 30, turnSpeed = 120; bool leftHanded = false, wristRadar = true, smoothTextures = true, gestures = true, bigScreen = false, moveByHand = false, secondPort = false; float seatedEye = 1.65f, heightOffset = 0, weaponPitch = 0, handPitch = 0, speed = 1, handLift = 0; };
 struct M34 { float m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; };        /* row-major 3x4, millimetres, like the game's */
-struct RigFrame { bool haveScene = false, firstPerson = false, heldValid = false; Pose worldFromStage; float held[12] = {}; bool boneValid[2] = {false, false}; M34 bone[2]; float outside = 0, motion = 0, headYaw = 0, handShift[2] = {0, 0}; V3 body, travel; uint32_t flags = 0, ask = 0; bool weaponsOpen = false, itemsOpen = false, scope = false; float thick = 50; int stance = 0, bodyStance = 0, weapon = -1, item = -1, ammo = 0; };
+struct RigFrame { bool haveScene = false, firstPerson = false, heldValid = false; Pose worldFromStage; float held[12] = {}; bool boneValid[2] = {false, false}; M34 bone[2]; float outside = 0, motion = 0, headYaw = 0, handShift[2] = {0, 0}; V3 body, travel; uint32_t flags = 0, ask = 0; bool weaponsOpen = false, itemsOpen = false, scope = false; float thick = 50, eyeAbove = 0, foot = 0; int stance = 0, bodyStance = 0, weapon = -1, item = -1, ammo = 0; };
 /* The game's ticks arrive a few milliseconds early or late. Motion is blended along this steadier clock so it does not shake. */
 struct TickClock { double at = 0, step = 1 / 30.0; int n = 0;
     double tick(double now) { double d = now - last; last = now; if (n && d > 0.008 && d < 0.1) step += (d - step) * 0.05; double guess = at + step, err = now - guess; if (!n++ || std::fabs(err) > 0.025) at = now; else at = guess + err * 0.12; return at; }
@@ -23,7 +23,7 @@ public:
     void input(VrInput &out);                                  /* game thread, start of each game tick */
     void pad(HostPad &out);                                    /* game thread: the plain gamepad used on the big screen */
     void scene(const VrScene &s, double now);                  /* game thread, end of each game tick */
-    void recenter();
+    void recenter(); void unstick() { std::lock_guard<std::mutex> g(lock); rescue = 2; }
     float takePulse(bool &both);                               /* haptic kick, 0..1: weapon hand, or both when hurt */
     int main() const { return settings.leftHanded ? 0 : 1; }
     VrScene last{};                                            /* newest scene header; arrays are not valid here */
@@ -35,7 +35,7 @@ private:
     double upperSince[2] = {-1, -1}; bool window[2] = {false, false}, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
     struct Fist { float peak = 0; V3 dir; double at = 0, rest = 0; } fist[2]; int strike = 0; V3 strikeAt, strikeDir;
     int readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, wasPulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0;
-    float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;
+    int rescue = 0; float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;
     bool scope() const { return have && !fp && !settings.bigScreen && last.flags & VR_PLAYER && last.flags & VR_AIMING && (last.weapon == 3 || last.weapon == 4 || last.weapon == 9); }
     bool aiming() const { return last.flags & VR_AIMING; }
     float headHeading() const { return headingOf(rotate(t.head.q, {0, 0, -1})); }

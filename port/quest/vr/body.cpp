@@ -15,9 +15,9 @@ void Body::solve(const VrScene &s, float (*m)[12], int n, const BodyDrive &d, fl
     if (!known) { known = true; yaw = d.headYaw; }
     float off = wrapPi(d.headYaw - yaw), speed = length(d.travel), slack = s.stance == VR_GROUND ? 0.35f : speed > 0.2f ? 0.05f : 0.6f, over = std::fabs(off) > slack ? off - (off > 0 ? slack : -slack) : 0; yaw = wrapPi(yaw + over * clampf(dt * 9, 0, 1)); if (std::fabs(wrapPi(d.headYaw - yaw)) > 1.4f) yaw = wrapPi(d.headYaw - (off > 0 ? 1.4f : -1.4f));
     V3 face{std::sin(yaw), 0, std::cos(yaw)};
-    /* Move the whole body so its neck sits just below and behind your eyes. */
-    V3 neck = at(m[s.torso], s.neck >= 0 ? vec(s.neck_at) : V3{0, 460, 0}), headFwd{std::sin(d.headYaw), 0, std::cos(d.headYaw)};
-    float drop = s.stance == VR_GROUND ? 80.f : 215.f, behind = s.stance == VR_GROUND ? 210.f : 125.f; V3 want = d.head * 1000 - headFwd * behind + V3{0, -drop, 0}; float tall = neck.y - s.foot, scale = s.stance == VR_STAND && tall > 700 ? clampf((want.y - s.foot) / tall, 0.92f, 1.14f) : 1;
+    /* Move the whole body so its shoulders sit where yours are: a hand and a half below your eyes, a little behind. */
+    V3 neck = L.hand >= 0 ? (at(m[s.torso], vec(L.shoulder)) + at(m[s.torso], vec(R.shoulder))) * 0.5f : at(m[s.torso], s.neck >= 0 ? vec(s.neck_at) : V3{0, 400, 0}), headFwd{std::sin(d.headYaw), 0, std::cos(d.headYaw)};
+    float drop = s.stance == VR_GROUND ? 130.f : 285.f, behind = s.stance == VR_GROUND ? 210.f : 110.f; V3 want = d.head * 1000 - headFwd * behind + V3{0, -drop, 0}; float tall = neck.y - s.foot, scale = s.stance == VR_STAND && tall > 700 ? clampf((want.y - s.foot) / tall, 0.92f, 1.14f) : 1;
     float turn = yaw - fromGameAngle(s.root_turn), c = std::cos(turn), q = std::sin(turn); auto about = [&](V3 v) { return V3{v.x * c + v.z * q, v.y, -v.x * q + v.z * c}; };
     float knee[2] = {0, 0}, thigh[2] = {0, 0};
     for (int i = 0; i < n; i++) { M33 r{about(col(m[i], 0)), about(col(m[i], 1)), about(col(m[i], 2))}; V3 p = about((col(m[i], 3) - neck) * scale) + want; for (V3 *v : {&r.x, &r.y, &r.z}) *v = *v * scale; put(m[i], r, p); }

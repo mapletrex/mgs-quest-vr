@@ -64,7 +64,7 @@ int VrTestPlayer(void) { return GM_PlayerBody == &body; }
 /* Second test: the game's real Snake, weapon and collision code in a made-up room, with a made-up body and motions. */
 int vr_test_mode, vr_test_weapon = WP_Socom;
 extern void GM_SetMap(int, int), GCL_SetCommandLine(char *), HZD_StartDaemon(void); extern void *NewSnake(int, int, int, char **); extern int HZD_LoadInitHzd(void *, int);
-static struct { HZD_DEF def; HZD_GRP grp; HZD_SEG wall[8]; HZD_FLR floor; u_char flags[16]; } hazard;
+static struct { HZD_DEF def; HZD_GRP grp; HZD_SEG wall[14]; HZD_FLR floor; u_char flags[32]; } hazard;
 static struct { DG_OAR oar; MOTION_ARCHIVE data[64]; MOTION_TABLE table[400 * 18]; } motions;
 static void Cache(const char *name, int kind, void *p) { if (GV_SetCache(GV_CacheID(GV_StrCode(name), kind), p)) printf("[test] cache %s failed\n", name); }
 static void Wall(int i, int x0, int z0, int x1, int z1, int h) { HZD_VEC a = {.x = x0, .z = z0, .y = 0, .h = h}, b = {.x = x1, .z = z1, .y = 0, .h = h}; int swap = x0 > x1; hazard.wall[i].p1 = swap ? b : a; hazard.wall[i].p2 = swap ? a : b; }
@@ -75,9 +75,10 @@ static void SnakeScene(void) {
         DG_DEF *d = Begin(1); Box(d, d->models, -4000, 0, -4000, 4000, 3000, 4000, 101, 1); d->models[0].parent = -1; DG_LoadInitKmd(d, 0); Cache("vrtest", 'k', d);
         /* one flat floor, four outer walls and a crate */
         hazard.def = (HZD_DEF){.version = 2, .min_x = -4000, .min_y = -4000, .max_x = 4000, .max_y = 4000, .n_groups = 1, .groups = OFF(&hazard.grp), .zones = OFF(&hazard.def), .routes = OFF(&hazard.def)};
-        hazard.grp = (HZD_GRP){.n_walls = 8, .n_floors = 1, .walls = OFF(hazard.wall), .floors = OFF(&hazard.floor), .triggers = OFF(&hazard.grp), .wallsFlags = OFF(hazard.flags)};
+        hazard.grp = (HZD_GRP){.n_walls = 14, .n_floors = 1, .walls = OFF(hazard.wall), .floors = OFF(&hazard.floor), .triggers = OFF(&hazard.grp), .wallsFlags = OFF(hazard.flags)};
         Wall(0, -4000, -4000, 4000, -4000, 3000); Wall(1, 4000, -4000, 4000, 4000, 3000); Wall(2, 4000, 4000, -4000, 4000, 3000); Wall(3, -4000, 4000, -4000, -4000, 3000);
         Wall(4, 1000, 1500, 1000, 2300, 800); Wall(5, 1000, 2300, 1800, 2300, 800); Wall(6, 1800, 2300, 1800, 1500, 800); Wall(7, 1800, 1500, 1000, 1500, 800);
+        Wall(8, -4000, 2600, -2200, 3600, 2000); Wall(9, -4000, 3900, -2200, 3600, 2000); Wall(10, -3000, -1000, -1500, -2600, 2000); Wall(11, -3000, -1000, -1200, -1500, 2000); Wall(12, 2600, -1000, 2600, -4000, 2000); Wall(13, 3300, -1000, 3300, -4000, 2000);      /* sharp corners and a narrow gap */
         hazard.floor = (HZD_FLR){.b1 = {.x = -4000, .z = -4000, .y = 0, .h = 3}, .b2 = {.x = 4000, .z = 4000, .y = 0, .h = 0}, .p1 = {.x = -4000, .z = -4000}, .p2 = {.x = 4000, .z = -4000}, .p3 = {.x = 4000, .z = 4000}, .p4 = {.x = -4000, .z = 4000}};
         HZD_LoadInitHzd(&hazard, 0); Cache("vrtest", 'h', &hazard); GM_SetMap(1, GV_StrCode("vrtest")); GM_AddMap(1); GM_UpdateMap();
         /* a 16-joint body and one motion used for everything: stand still for 30 ticks */
@@ -101,6 +102,8 @@ static void SnakeScene(void) {
     Overlay(); Radar();
     GV_PauseLevel = 0; GM_GameStatus &= ~(STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE); GM_PlayerStatus &= ~PLAYER_PAD_OFF;
     CONTROL *c = GM_PlayerControl; if (!c) return;
+    if (vr_test_mode == 4 && (tick == 200 || tick == 300)) { c->mov.vx = tick == 200 ? 9000 : -7000; c->mov.vy = 5000; puts("[launch] thrown out on purpose"); }
+    { static int px, pz, on, far_; int d = abs(c->mov.vx - px) + abs(c->mov.vz - pz); if (on && d > 400) printf("[launch] t%d %d mm: %d %d -> %d %d\n", tick, d, px, pz, c->mov.vx, c->mov.vz); if ((abs(c->mov.vx) > 4000 || abs(c->mov.vz) > 4000) && !far_) { far_ = 1; printf("[launch] OUTSIDE at t%d: %d %d %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz); } on = 1; px = c->mov.vx; pz = c->mov.vz; }
     static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
     if (now != seen || action != act || mag != GM_Magazine || st != GM_PlayerStance || abs(c->mov.vx - lx) + abs(c->mov.vz - lz) > 150 || tick % 60 == 0) {
         printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d ammo %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action, GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0); act = action; lx = c->mov.vx; lz = c->mov.vz; }

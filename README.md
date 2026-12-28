@@ -4,8 +4,8 @@ A native, standalone Quest 3 VR version of *Metal Gear Solid: Integral* for peop
 head and hand tracking, no emulator. The game's own code runs as arm64; this repository replaces its camera, controls,
 drawing, sound output and disc access.
 
-**State:** version 0.2 started and played on a real Quest 3 with a real disc. Version 0.3 replaces the movement, controls
-and hands; it has been tested with a pretend headset and made-up levels only.
+**State:** versions 0.2 and 0.3 started and played on a real Quest 3 with a real disc. Version 0.4 fixes being thrown out of the
+level and the height of eyes and arms; so far it has been tested with a pretend headset and made-up levels only.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -29,6 +29,8 @@ longer steer. Its walls, guards' hearing and running speed still count.
 - **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
 - **Radar** on the back of the forearm; its map lines up with the world.
 - **Big screen** for movies, cutscenes, Codec, scopes, and the scenes with controls of their own (rappel, jeep, torture, last fight).
+- **Controllers** on the menu screens are the headset's own models of the ones you hold.
+- **Unstick me** in the options goes back to where you stood a few seconds ago.
 - Files live in `/sdcard/MGSVR`: `saves/`, `settings.txt`, `log.txt`.
 
 Discs: put `Disc 1 .bin` and `Disc 2 .bin` (SLPM-86247 and SLPM-86248), unpacked or zipped, in the headset's Download folder.

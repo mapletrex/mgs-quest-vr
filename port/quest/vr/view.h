@@ -1,5 +1,6 @@
 /* Puts it all together for one headset frame: first person world, or the big screen, plus hands and panels. */
 #pragma once
+#include "controller.h"
 #include "gpu2d.h"
 #include "guide.h"
 #include "rig.h"
@@ -12,10 +13,11 @@ public:
     void initText();                                          /* render context */
     void begin(double now, const Tracked &t);
     void eye(const Pose &eyeInStage, const Fov &fov);         /* target framebuffer and viewport already set */
+    void drawPad(const EyeView &v, int h);
     void recenter() { placed = false; }
     TextPanel *front = nullptr;                               /* message or options panel */
     bool vignette = true, gameRunning = true, optionsOpen = false, prompts = true; int labels = 2;      /* labels beside the controllers: 0 off, 1 when looked at, 2 always */
-    Guide guide;
+    Guide guide; ControllerModel pad[2];                      /* 0 left, 1 right */
     bool firstPerson() const { return f.firstPerson && haveWorld; }
 private:
     Gpu2D *gpu = nullptr; World *world = nullptr; Rig *rig = nullptr; RigFrame f; Tracked t; Gpu2D::Picture screen, hud; bool haveScreen = false, haveHud = false, haveWorld = false, placed = false, wasFirst = false, following = false;

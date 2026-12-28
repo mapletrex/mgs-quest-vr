@@ -34,7 +34,7 @@ typedef struct {
     int32_t player[3], foot, facing, stance, weapon, item, ammo, magazine, life, life_max;
     float granted[2];                                     /* how much of the step you asked for the game allowed */
     float run_speed;                                      /* mm per tick his own running covers; 0 until seen */
-    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn;   /* arms and legs: left, right; root_turn: his heading this tick */
+    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn; int32_t ceiling;   /* ceiling: height of what is overhead, 32000 if nothing */   /* arms and legs: left, right; root_turn: his heading this tick */
     float hand[12];                                       /* where the held item was this tick */
     float fog_start, fog_range;                           /* metres; range 0: no fog */
     int32_t background[3]; char stage[12];
@@ -52,6 +52,7 @@ typedef struct {                                          /* app to game, sample
     float head[12]; int32_t head_dir;                     /* your eyes: local (x right, y down, z forward) to world */
     float throw_velocity[3], throw_from[3];               /* the hand at the moment it let go: world units per tick, and where */
     uint32_t strike; float strike_at[3], strike_dir[3];   /* a real tap (1) or punch (2) with either fist */
+    uint32_t unstick;                                     /* put him back on the last good ground */
     uint32_t second_port;                                 /* controller in port 2 */
     uint32_t steer;                                       /* scope and launcher views follow the hand */
     int32_t steer_yaw, steer_pitch;

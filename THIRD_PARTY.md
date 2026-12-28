@@ -11,3 +11,5 @@
 | [DejaVu Sans Mono](https://dejavu-fonts.github.io) | Letters in the app's own menus (`port/quest/vr/font.inc`) | Bitstream Vera / DejaVu licence |
 
 Metal Gear Solid is © Konami. No game code or data is stored in this repository or in its releases. You need your own copy of the game.
+
+Fetched while the app is built, not stored here: [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) and [Basis Universal](https://github.com/BinomialLLC/basis_universal) (Apache 2.0) with [zstd](https://github.com/facebook/zstd) (BSD), which read the controller models the headset provides.

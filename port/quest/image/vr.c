@@ -12,6 +12,8 @@
 #include "mgs_video.h"
 #include "mgs_radar.h"
 #include "libhzd/libhzd.h"
+#include "menu/menuman.h"
+#include "okajima/bullet.h"
 #include "strcode.h"
 #include "../vr_shared.h"
 #include "transport.h"
@@ -111,6 +113,7 @@ static void CapturePrim(DG_PRIM *p, int which) {
     if (!pos && !(p->type & (DG_PRIM_FREEPACKS | DG_PRIM_SORTONLY))) return;
     if (SkyIs(p)) { if (scene.n_effects < MAX_EFFECTS) scene.n_effects += Sky(effects + scene.n_effects, MAX_EFFECTS - scene.n_effects, input.head); return; }
     if (HeldBy(p->root) >= 0 && HeldBy(p->root) != 4) return;
+    if (HeldBy(p->root) == 4 && GM_Weapon == WP_Socom && (type == DG_PRIM_LINE_FT2 || type == DG_PRIM_TILE)) return;      /* the pistol's laser: the app draws a brighter one, all the time and as far as it goes */
     if (p->root) p->world = *p->root;
     ToFloat(&p->world, m);
     if (p->type & DG_PRIM_ON_CAMERA) Mul(eye, m, m);
@@ -221,8 +224,16 @@ static int FirstPersonAllowed(void) {
 static int Foot(CONTROL *c) {
     int own = c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); if (!OrdinarySnake() || !sna_800ABBA0 || c->r_sphere <= 0 || c->levels[0] < -30000) return own;
     return (c->grounded & 1) || (own - c->levels[0] < 350 && own - c->levels[0] > -350) ? c->levels[0] : own; }
-static unsigned touched; static int radar_flags, codec_open, card_open; static void Situation(void); static void Skeleton(void);
+static unsigned touched; static int radar_flags, codec_open, card_open, list_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
+/* Walls you cannot see (panes, the far side of rooms no camera ever showed) stop bullets too, so the beam has to know about them. */
+static void Beam(void) {
+    const float *h = scene.hand; float o[3], d[3]; MAP *map = GM_PlayerControl->map; if (!map) return; for (int k = 0; k < 3; k++) { o[k] = h[k * 4 + 1] * 30 + h[k * 4 + 2] * 32 + h[k * 4 + 3]; d[k] = -h[k * 4 + 1]; }
+    for (int at = 0; at < 60000; at += 10000) { SVECTOR a, b, n; float A[3], B[3], part = 1; for (int k = 0; k < 3; k++) { A[k] = o[k] + d[k] * at; B[k] = A[k] + d[k] * 10000; if (A[k] > 32000 || A[k] < -32000) return; float end = B[k] > 32000 ? 32000 : B[k] < -32000 ? -32000 : B[k]; if (end != B[k] && (end - A[k]) / (B[k] - A[k]) < part) part = (end - A[k]) / (B[k] - A[k]); }
+        setVector(&a, A[0], A[1], A[2]); setVector(&b, A[0] + (B[0] - A[0]) * part, A[1] + (B[1] - A[1]) * part, A[2] + (B[2] - A[2]) * part);
+        if (HZD_OnlineHazardCheck(map->hzd, &a, &b, HZD_CHK_ALL, HZD_SEG_NO_PLAYER)) { HZD_GetOnlinePoint(&b); void *w = HZD_GetOnlineHazard(); if (HZD_HAZARD_IS_WALL(w)) HZD_NormalVector(w, &n); else { HZD_FLR *f = HZD_HAZARD_POINTER(w); setVector(&n, f->p1.h, f->p3.h, f->p2.h); }
+            scene.beam = 1; scene.beam_at[0] = b.vx; scene.beam_at[1] = b.vy; scene.beam_at[2] = b.vz; scene.beam_normal[0] = n.vx; scene.beam_normal[1] = n.vy; scene.beam_normal[2] = n.vz; return; }
+        if (part < 1) return; } }
 static void Capture(int which) {
     DG_CHANL *ch = &DG_Chanls[1]; CONTROL *c = GM_PlayerControl; static int was;
     if (!parts) { parts = malloc(MAX_PARTS * sizeof *parts); quads = malloc(MAX_QUADS * sizeof *quads); effects = malloc((MAX_EFFECTS + 1) * sizeof *effects);
@@ -257,8 +268,9 @@ static void Capture(int which) {
             if (o && (!(o->flag & DG_FLAG_INVISIBLE) || (o == PlayerObjs() && !(GM_PlayerStatus & PLAYER_CB_BOX)) || OwnScope(o)) && (!o->group_id || (o->group_id & DG_CurrentGroupID))) CaptureObjs(o, which, 0); }
         PropsLight(parts, quads, scene.n_quads, scene.arm[1].fore); Props(&scene, &input, parts, quads, MAX_PARTS, MAX_QUADS);
         for (int i = ch->prim_index; i < ch->queue_size; i++) if (ch->queue[i]) CapturePrim((DG_PRIM *)ch->queue[i], which); }
+    scene.beam = 0; if (fp && GM_Weapon == WP_Socom && input.hand_valid) Beam();
     if (DG_UnDrawFrameCount > 0) scene.flags |= VR_LOADING;
-    if (codec_open) scene.flags |= VR_CODEC; if (card_open) { card_open--; scene.flags |= VR_CARD; }
+    if (codec_open) scene.flags |= VR_CODEC | (list_open ? VR_CONTACTS : 0); if (card_open) { card_open--; scene.flags |= VR_CARD; }
     if (GM_GameStatus & (STATE_DEMO | STATE_PADDEMO)) scene.flags |= VR_SCENE;
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
     if (fp && PanelState() == PANEL_CHOOSING) scene.flags |= VR_PANEL;
@@ -463,7 +475,17 @@ static void Situation(void) {
 int __real_menu_radio_do_file_mode(void *work, void *pad), __real_menu_radio_8004D334(void *pad);      /* the list of saved games, by Codec and from the title */
 int __wrap_menu_radio_do_file_mode(void *work, void *pad) { card_open = 3; return __real_menu_radio_do_file_mode(work, pad); }
 int __wrap_menu_radio_8004D334(void *pad) { card_open = 3; return __real_menu_radio_8004D334(pad); }
-void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_open = on; __real_MgsVideoCodec(on); }
+/* The list of frequencies in the Codec. The game writes somebody in once you have talked to them, so for a long time it is nearly empty. Here it can show every
+ * one there is; what the game itself remembers, and saves, stays as it is. Whoever has nothing to say to you yet does not answer, as always. */
+extern RadioMemory radio_memory[]; extern int current_call, codec_freq_800AB638;
+void __real_menu_radio_codec_helper_helper4_8004DE20(MenuWork *work); void __wrap_menu_radio_codec_helper_helper4_8004DE20(MenuWork *work) {
+    static const RadioMemory all[] = {{14085, "CAMPBELL"}, {14096, "MEI LING"}, {14180, "MASTER"}, {14152, "NASTASHA"}, {14015, "MERYL"}, {14112, "OTACON"}, {14048, "DEEPTHROAT"}, {14007, "STAFF"}, {14066, "MUSIC"}};
+    static RadioMemory own[RADIO_MEMORY_COUNT]; int n = sizeof all / sizeof *all; memcpy(own, radio_memory, sizeof own); list_open = 1;
+    if (input.enabled && input.all_contacts) { memset(radio_memory, 0, sizeof own); memcpy(radio_memory, all, sizeof all); for (int i = 0; i < RADIO_MEMORY_COUNT && n < RADIO_MEMORY_COUNT; i++) { int k = 0; if (!own[i].freq) continue; while (k < n && radio_memory[k].freq != own[i].freq) k++; if (k == n) radio_memory[n++] = own[i]; } }
+    int at = 0; for (int i = 0; i < RADIO_MEMORY_COUNT; i++) if (radio_memory[i].freq == codec_freq_800AB638) at = i; if (input.enabled && (input.all_contacts || current_call < 0 || current_call >= RADIO_MEMORY_COUNT || !radio_memory[current_call].freq)) current_call = at;
+    __real_menu_radio_codec_helper_helper4_8004DE20(work); memcpy(radio_memory, own, sizeof own); }
+void __real_menu_radio_codec_helper__helper3_sub_8004DF44(MenuWork *work); void __wrap_menu_radio_codec_helper__helper3_sub_8004DF44(MenuWork *work) { list_open = 0; __real_menu_radio_codec_helper__helper3_sub_8004DF44(work); }
+void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_open = on; if (!on) list_open = 0; __real_MgsVideoCodec(on); }
 
 /* Which pieces of his model are the arms? The right hand is always piece 4; the rest follows from how the pieces hang together. */
 static void Vec(const DG_MDL *m, float *o) { o[0] = m->tx; o[1] = m->ty; o[2] = m->tz; }
@@ -557,6 +579,12 @@ void __wrap_GV_UpdatePadSystem(void) {
 #endif
 #ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
     if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
+    if (Active() && GM_Weapon == WP_Socom && input.hand_valid && GM_PlayerControl && GM_PlayerControl->map) {      /* where a bullet would stop, to compare with where the beam ends */
+        const float *h = input.hand; float o[3], d[3]; int hit = 0, person = 0; float far_ = 60000; for (int k = 0; k < 3; k++) { o[k] = h[k * 4 + 1] * -60 + h[k * 4 + 2] * 32 + h[k * 4 + 3]; d[k] = -h[k * 4 + 1]; }
+        for (float at = 0; at < 60000 && !hit; at += 5000) { SVECTOR a, b, x; float A[3], B[3]; int out = 0; for (int k = 0; k < 3; k++) { A[k] = o[k] + d[k] * at; B[k] = A[k] + d[k] * 5000; if (B[k] > 32000 || B[k] < -32000) out = 1; } if (out) break; setVector(&a, A[0], A[1], A[2]); setVector(&b, B[0], B[1], B[2]);
+            if (HZD_OnlineHazardCheck(GM_PlayerControl->map->hzd, &a, &b, HZD_CHK_ALL, HZD_SEG_NO_PLAYER)) { HZD_GetOnlinePoint(&b); hit = 1; } if (GM_OnlineTargetCheck(&a, &b, GM_PlayerControl->map->index, &x, PLAYER_SIDE)) { b = x; hit = person = 1; }
+            if (hit) { float s = 0; short v[3] = {b.vx, b.vy, b.vz}; for (int k = 0; k < 3; k++) s += (v[k] - o[k]) * d[k]; far_ = s; } }
+        printf("[beam] %u bullet %d person %d\n", (unsigned)scene.tick + 1, hit ? (int)far_ : -1, person); }
     if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400 || o->name == 0x95f2) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (scene.scope && d < 6000 / 8 * (6000 / 8)) continue; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
     if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
     if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
@@ -564,13 +592,19 @@ void __wrap_GV_UpdatePadSystem(void) {
     if (GM_lpfnPlayerActControl != Drive) other_control = GM_lpfnPlayerActControl;
     GM_lpfnPlayerActControl = Active() || Steering() ? Drive : other_control; }
 
-#ifdef VR_TRACE                                                             /* test builds: how close does a shot pass the nearest person, and is anything in the way? */
+/* Bullets of the pistol and the rifle stopped existing after ten metres, a distance that suited a camera on the ceiling. You see much further and so does the laser:
+ * out of your own hands they fly on, and the pistol's go exactly where its beam points. */
 void *__real_NewBullet(MATRIX *world, int side, int color, int type);
 void *__wrap_NewBullet(MATRIX *w, int side, int color, int type) {
-    float d[3], o[3], l = 0, near_ = 0; for (int k = 0; k < 3; k++) { d[k] = w->m[k][1] / 4096.0f; o[k] = (scene.other[3] ? scene.other[k] : w->t[k]) - (float)w->t[k]; l += d[k] * o[k]; } int way = l < 0 ? -1 : 1; for (int k = 0; k < 3; k++) { float v = o[k] - d[k] * l; near_ += v * v; }
+#ifdef VR_TRACE                                                             /* test builds: how close does a shot pass the nearest person, and is anything in the way? */
+    { float d[3], o[3], l = 0, near_ = 0; for (int k = 0; k < 3; k++) { d[k] = w->m[k][1] / 4096.0f; o[k] = (scene.other[3] ? scene.other[k] : w->t[k]) - (float)w->t[k]; l += d[k] * o[k]; } int way = l < 0 ? -1 : 1; for (int k = 0; k < 3; k++) { float v = o[k] - d[k] * l; near_ += v * v; }
     SVECTOR a = {w->t[0], w->t[1], w->t[2]}, b = scene.other[3] ? (SVECTOR){scene.other[0], scene.other[1], scene.other[2]} : a; int wall = GM_PlayerControl && GM_PlayerControl->map ? HZD_OnlineHazardCheck(GM_PlayerControl->map->hzd, &a, &b, HZD_CHK_ALL, HZD_SEG_NO_PLAYER) : 0;
-    printf("[bullet] side %d type %d from %d %d %d axis %.3f %.3f %.3f: passes %x at %.0f mm, %.1f m on (%d), wall %d\n", side, type, (int)w->t[0], (int)w->t[1], (int)w->t[2], d[0], d[1], d[2], scene.other[3], (double)SquareRoot0((int)near_), l / 1000, way, wall); return __real_NewBullet(w, side, color, type); }
+    printf("[bullet] side %d type %d from %d %d %d axis %.3f %.3f %.3f: passes %x at %.0f mm, %.1f m on (%d), wall %d\n", side, type, (int)w->t[0], (int)w->t[1], (int)w->t[2], d[0], d[1], d[2], scene.other[3], (double)SquareRoot0((int)near_), l / 1000, way, wall);
+    int n; TARGET *t; GM_GetTargets(&n, &t); extern int GM_PlayerMap; for (int i = 0; i < n; i++) if (t[i].class && t[i].side != PLAYER_SIDE) printf("[target] %d class %x side %d map %x (you %x, shown %x) at %d %d %d size %d %d %d vital %d damaged %x\n", i, t[i].class, t[i].side, t[i].map, GM_PlayerMap, DG_CurrentGroupID, t[i].center.vx, t[i].center.vy, t[i].center.vz, t[i].size.vx, t[i].size.vy, t[i].size.vz, t[i].vital, t[i].damaged); }
 #endif
+    int gun = GM_Weapon; if (!Active() || scene.ride || !input.hand_valid || side != PLAYER_SIDE || type == 2 || (gun != WP_Socom && gun != WP_Famas)) return __real_NewBullet(w, side, color, type);
+    MATRIX m = *w; if (gun == WP_Socom) { const float *h = input.hand; for (int r = 0; r < 3; r++) m.t[r] = (long)(h[r * 4] * 0 + h[r * 4 + 1] * -370 + h[r * 4 + 2] * 32 + h[r * 4 + 3]); }
+    return NewBullet2(&m, side, color, type, 20, 64, 60000, type == 1 ? 5000 : 1500); }
 /* Grenades leave your hand with the speed and direction you really threw them. */
 static int throwing;
 void *__wrap_NewTenage(SVECTOR *pos, SVECTOR *step, int fuse, int type, int model) {

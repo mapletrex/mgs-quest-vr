@@ -28,8 +28,8 @@ public:
 private:
     enum State { SEATED, RAIL, HELD, GONE } state = SEATED; bool fresh = false, pulling = false, was[2] = {false, false}, out = false; float slide = 0, stick = 0, blend = 0; V3 grab; M34 from; double sent = -9, quick = -1; int todo[3] = {}, gun = -1, weapon = -1;
     struct { bool on = false, still = false; M34 at; V3 v; double since = 0; } fall;
-    int longSel = 1, beltSel = 2, itemSel = 13, slotNow = 0, heldItem = -1; bool chose = false; double slotSince = 0; bool pressed[2] = {false, false}; std::string said;
+    int longSel = 1, beltSel = 2, itemSel = 13, slotNow[2] = {0, 0}, heldItem = -1; bool chose = false; double slotSince[2] = {0, 0}, lastIn[2] = {-9, -9}, gripAt[2] = {-9, -9}, lookSince = 0; bool used[2] = {false, false}, armed = false, wasNear = false; float snap = 0; M34 start; bool pressed[2] = {false, false}; std::string said;
     void ask(int what, double now) { for (int &t : todo) if (!t) { t = what; break; } sent = now; out = what == MAG_OUT; } void drop(const M34 &at, V3 v, double now);
-    void magazine(const HandsIn &in, const bool *squeezed); void wear(const HandsIn &in, const bool *squeezed); void falling(const HandsIn &in);
+    float atMagazine(const HandsIn &in) const; void magazine(const HandsIn &in, const bool *squeezed); void wear(const HandsIn &in, const bool *squeezed); void falling(const HandsIn &in);
 };
 const char *weaponName(int w); const char *itemName(int i);

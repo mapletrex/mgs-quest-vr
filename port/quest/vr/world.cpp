@@ -47,6 +47,18 @@ static const char *FS_LENS = R"(in vec2 v_uv; layout(location=0) out vec4 o; uni
 void main() { float r = length(v_uv); if (r > 1.0) discard; vec3 c = texture(u_tex, vec2(v_uv.x, -v_uv.y) * 0.5 + 0.5).rgb; vec2 p = v_uv * 108.0;
     if (min(abs(p.x), abs(p.y)) < 5.0 && u_has > 0.5 && !(u_has > 1.5 && p.y < -8.0)) {      /* the game writes CALL across the upper half */ vec4 h = texture(u_hud, (p + vec2(160.0, 120.0)) / vec2(320.0, 240.0)); c = c * (1.0 - h.a) + h.rgb; }
     c *= 1.0 - smoothstep(0.90, 0.985, r); o = vec4(c, 1.0) * smoothstep(1.0, 0.99, r); })";
+/* The pistol's laser. The game drew it a sixteenth as bright as this and ended it after ten metres. Here it keeps the same width before your eyes at any
+ * distance, and where it ends sits a dot that never gets too small to see. Not dimmed by fog. */
+static const char *VS_BEAM = R"(uniform mat4 u_viewProj; uniform vec3 u_eye, u_a, u_b; uniform float u_dot; out vec2 v_q;
+const vec2 K[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 0), vec2(1, 1), vec2(0, 1));
+void main() { vec2 q = K[gl_VertexID % 6];
+    if (u_dot > 0.5) { vec3 to = u_eye - u_b; float d = length(to); to /= d; vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), abs(to.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : to)), u = cross(to, r); float w = max(0.020, d * 0.013), k = 1.0 - min(w * 1.6 / d, 0.5);
+        v_q = q * 2.0 - 1.0; vec3 p = u_eye + (u_b + (r * v_q.x + u * v_q.y) * w - u_eye) * k; gl_Position = u_viewProj * vec4(p, 1.0); return; }      /* a little nearer and as much smaller: looks the same, and no half of it sinks into the wall */
+    float s = (float(gl_VertexID / 6) + q.y) / 24.0; vec3 along = u_b - u_a, p = u_a + along * (s * s * s), to = u_eye - p, side = cross(along, to); float l = length(side), d = length(to);
+    v_q = vec2(q.x * 2.0 - 1.0, 0.0); p += (l > 1e-6 ? side / l : vec3(0.0)) * v_q.x * max(0.004, d * 0.0038); gl_Position = u_viewProj * vec4(p, 1.0); gl_Position.z -= 0.0006; })";
+static const char *FS_BEAM = R"(in vec2 v_q; uniform float u_dot, u_bright; layout(location=0) out vec4 o;
+void main() { float r = length(v_q); if (r >= 1.0) discard; float core, glow; if (u_dot > 0.5) { core = 1.0 - smoothstep(0.20, 0.34, r); glow = pow(1.0 - r, 1.7) * 0.9; } else { core = 1.0 - smoothstep(0.16, 0.44, r); glow = pow(1.0 - r, 2.2) * 0.6; }
+    float a = max(core, glow); vec3 c = mix(vec3(1.0, 0.02, 0.01), u_dot > 0.5 ? vec3(1.0, 0.80, 0.74) : vec3(1.0, 0.36, 0.30), core); o = vec4(c * a * u_bright, a * 0.85); })";
 static const char *VS_TINT = R"(void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); })";
 static const char *FS_TINT = R"(uniform vec4 u_c; layout(location=0) out vec4 o; void main() { o = u_c; })";
 static const char *VS_VIGNETTE = R"(uniform vec4 u_lens; out vec2 v_t; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); v_t = p * u_lens.xy + u_lens.zw; gl_Position = vec4(p, 0.0, 1.0); })";
@@ -67,7 +79,7 @@ void World::initShared() {
     glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4); glGetError(); page.resize(PAGE * PAGE); }
 void World::initRender() {
     prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); vignetteProg = makeProgram(VS_VIGNETTE, FS_VIGNETTE); roomProg = makeProgram(VS_ROOM, FS_ROOM);
-    padProg = makeProgram(VS_PAD, "in vec3 v_c; layout(location=0) out vec4 o; void main() { o = vec4(v_c, 1.0); }");
+    beamProg = makeProgram(VS_BEAM, FS_BEAM); padProg = makeProgram(VS_PAD, "in vec3 v_c; layout(location=0) out vec4 o; void main() { o = vec4(v_c, 1.0); }");
     partTex = makeTexture(1024, 16, GL_RGBA32F, GL_NEAREST); matrices.assign(1024 * 16 * 4, 0);
     glGenVertexArrays(1, &vao); glBindVertexArray(vao); glGenBuffers(1, &vbo); glGenBuffers(1, &ibo); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
     for (int i = 0; i < 4; i++) glEnableVertexAttribArray(i);
@@ -120,17 +132,21 @@ void World::submit(const VrScene &s, Gpu2D &g, double now) {
     const VrPart *ps = (const VrPart *)(uintptr_t)s.parts; const VrQuad *q = (const VrQuad *)(uintptr_t)s.quads; const VrEffect *e = (const VrEffect *)(uintptr_t)s.effects;
     f->parts.assign(ps, ps + s.n_parts); f->effects.assign(e, e + s.n_effects); clock++; layersUsed = 0;
     for (unsigned i = 0; i < s.n_parts; i++) { f->index[(uint64_t)ps[i].object << 32 | ps[i].piece] = i; if (ps[i].flags & PART_PLAYER) { if (f->player0 < 0) f->player0 = i; f->playerN = i - f->player0 + 1; } }
+    const bool lit = s.flags & VR_FIRST_PERSON && s.gun == VR_SEAT_SOCOM; if (lit) { f->balls.reserve(s.n_quads); f->faces.reserve(s.n_quads * 4); }
     f->verts.reserve(s.n_quads * 4); f->opaque.reserve(s.n_quads * 6);
     for (unsigned i = 0; i < s.n_quads; i++) { const VrQuad &k = q[i]; bool blend = k.code & 2; const VrPart &part = ps[k.v[0].part];
         const VrPart &own = ps[k.owner < s.n_parts ? k.owner : 0]; if (own.flags & PART_PLAYER) {                                   /* you wear this body: everything but the head, which your eyes are in */
             int id = (int)own.piece; if (s.arm[1].hand < 0 || id == s.head_piece || id == s.neck) continue;
             bool arm = false; for (auto &a : s.arm) if (id == a.upper || id == a.fore || id == a.hand) arm = true; if (!arm && !showBody) continue; }
-        if (part.flags & PART_OTHER_HELD) continue;
+        if (part.flags & PART_OTHER_HELD) continue; if (part.flags & PART_RIGHT_HAND) f->gun = true;
         bool camo = k.code & 4 && (k.tpage >> 7 & 3) == 2 && (k.tpage & 15) < 10 && !(k.tpage & 16); if (camo) blend = true;      /* textured with the TV picture itself */
         int layer = k.code & 4 && !camo ? layerFor(k.tpage, k.clut, blend, g) : 0; uint32_t at = (uint32_t)f->verts.size(); uint8_t fl = (k.code & 4 ? 1 : 0) | (blend ? 2 : 0) | (k.tpage >> 5 & 3) << 2 | (camo ? 16 : 0);
         for (auto &v : k.v) f->verts.push_back({v.x, v.y, v.z, v.part, v.u, v.v, v.r, v.g, v.b, fl, (uint16_t)layer});
         auto &list = blend ? f->blended : k.flags & PART_BOTH_FACES ? f->opaqueTwoSided : f->opaque;
         for (uint32_t c : {0u, 1u, 2u, 1u, 3u, 2u}) list.push_back(at + c);
+        if (lit && !(part.flags & (PART_PLAYER | PART_RIGHT_HAND | PART_PROP)) && (!blend || camo)) {      /* everything a beam can land on, people and their camouflage too */
+            V3 w[4], mid; for (int c = 0; c < 4; c++) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; w[c] = {(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}; mid = mid + w[c] * 0.25f; }
+            float r = 0; for (V3 &c : w) r = std::max(r, length(c - mid)); f->balls.push_back({mid, k.flags & PART_BOTH_FACES || camo ? -r : r}); f->faces.insert(f->faces.end(), w, w + 4); }
         auto corner = [&](int c) { return V3{(float)k.v[c].x, (float)k.v[c].y, (float)k.v[c].z}; };      /* walls are big flat pieces; guards, chains and railings are not */
         if (!blend && !part.flags && std::min(length(corner(1) - corner(0)), length(corner(2) - corner(0))) > 250) for (int c : {0, 1, 2, 1, 3, 2}) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; f->walls.push_back({(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}); } }
     for (auto &x : f->effects) f->effectLayer.push_back(x.textured ? layerFor(x.tpage, x.clut, x.code & 2, g) : 0);
@@ -177,6 +193,11 @@ bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDriv
             p[0] = o + right * x0 - u * y0; p[1] = o + right * x1 - u * y0; p[2] = o + right * x0 - u * y1; p[3] = o + right * x1 - u * y1; }
         bool blend = e.code & 2; int mode = e.textured ? e.tpage >> 5 & 3 : 0; auto &list = blend && mode == 2 ? sub : out; uint8_t fl = (e.textured ? 1 : 0) | (blend ? 2 : 0) | mode << 2;
         for (int k : {0, 1, 2, 1, 3, 2}) list.push_back({p[k].x, p[k].y, p[k].z, e.uv[k][0], e.uv[k][1], e.rgb[k][0], e.rgb[k][1], e.rgb[k][2], fl, c.effectLayer[it.i]}); }
+    laserShown = laser && held && c.gun && c.head.gun == VR_SEAT_SOCOM; if (laserShown) { auto on = [&](float y) { return V3{(held[1] * y + held[2] * 32 + held[3]) * MM, (held[5] * y + held[6] * 32 + held[7]) * MM, (held[9] * y + held[10] * 32 + held[11]) * MM}; };      /* where the game has it on the gun */
+        const float FAR_ = 80; V3 along = normalize(V3{-held[1], -held[5], -held[9]}); float d = meets(on(-60), along, FAR_);
+        if (c.head.beam) { const float *q = c.head.beam_at, *w = c.head.beam_normal; V3 to = V3{q[0], q[1], q[2]} * MM - on(-60), flat = normalize(V3{w[0], w[1], w[2]}); float there = dot(to, along), slope = dot(along, flat), t = std::fabs(slope) > 0.05f ? dot(to, flat) / slope : there; if (t < 0.05f || std::fabs(t - there) > 0.3f + there * 0.3f) t = there;      /* the hand has turned a little since */
+            if (t < d - std::max(0.35f, d * 0.05f)) d = std::max(t, 0.05f); }
+        laserEnds = d < FAR_; laserFrom = on(-215); laserTo = on(-60) + along * std::max(d, 0.16f); }
     nFx = (int)out.size(); nFxSub = (int)sub.size(); glBindVertexArray(fxVao); glBindBuffer(GL_ARRAY_BUFFER, fxVbo); glBufferData(GL_ARRAY_BUFFER, (nFx + nFxSub) * sizeof(FxVert), nullptr, GL_STREAM_DRAW); glBufferSubData(GL_ARRAY_BUFFER, 0, nFx * sizeof(FxVert), out.data()); glBufferSubData(GL_ARRAY_BUFFER, nFx * sizeof(FxVert), nFxSub * sizeof(FxVert), sub.data()); glBindVertexArray(0);
     return true; }
 
@@ -190,6 +211,8 @@ void World::draw(const EyeView &v, float bright, bool away) {
     glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); if (nBlended) glDrawElements(GL_TRIANGLES, nBlended, GL_UNSIGNED_INT, (void *)(size_t)((nOpaque + nTwoSided) * 4));
     glDepthMask(GL_FALSE); use(fxProg); glBindVertexArray(fxVao); if (nFx) glDrawArrays(GL_TRIANGLES, 0, nFx);
     if (nFxSub) { glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFunc(GL_ONE, GL_ONE); glDrawArrays(GL_TRIANGLES, nFx, nFxSub); glBlendEquation(GL_FUNC_ADD); }
+    if (laserShown && !away) { glUseProgram(beamProg); glUniformMatrix4fv(uloc(beamProg, "u_viewProj"), 1, GL_FALSE, vp.m); glUniform3f(uloc(beamProg, "u_eye"), eye.x, eye.y, eye.z); glUniform3f(uloc(beamProg, "u_a"), laserFrom.x, laserFrom.y, laserFrom.z); glUniform3f(uloc(beamProg, "u_b"), laserTo.x, laserTo.y, laserTo.z); glUniform1f(uloc(beamProg, "u_bright"), bright);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glBindVertexArray(quadVao); glUniform1f(uloc(beamProg, "u_dot"), 0); glDrawArrays(GL_TRIANGLES, 0, 144); if (laserEnds) { glUniform1f(uloc(beamProg, "u_dot"), 1); glDrawArrays(GL_TRIANGLES, 0, 6); } }
     glDepthMask(GL_TRUE); glDisable(GL_BLEND); glBindVertexArray(0); }
 void World::drawController(const EyeView &v, const M4 &model, float trigger, bool left) {
     M4 vp = v.proj * v.view; glUseProgram(padProg); glUniformMatrix4fv(uloc(padProg, "u_viewProj"), 1, GL_FALSE, vp.m); glUniformMatrix4fv(uloc(padProg, "u_model"), 1, GL_FALSE, model.m); glUniform1f(uloc(padProg, "u_side"), left ? -1.f : 1.f); glUniform1f(uloc(padProg, "u_pull"), trigger);
@@ -211,6 +234,13 @@ void World::drawVignette(const EyeView &v, float amount) {
     glUseProgram(vignetteProg); const float *p = v.proj.m; glUniform4f(uloc(vignetteProg, "u_lens"), 1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]); glUniform1f(uloc(vignetteProg, "u_a"), amount);
     glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
 void World::drawRoom(const EyeView &v) { M4 vp = v.proj * v.view; glUseProgram(roomProg); glUniformMatrix4fv(uloc(roomProg, "u_viewProj"), 1, GL_FALSE, vp.m); glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); glBindVertexArray(0); }
+/* How far a beam gets before it lands on something you can see. */
+float World::meets(V3 from, V3 along, float best) const {
+    const auto &b = current->balls; const V3 *w = current->faces.data();
+    for (size_t i = 0; i < b.size(); i++) { V3 to = b[i].at - from; float r = std::fabs(b[i].r), near_ = dot(to, along); if (near_ < -r || near_ - r > best || dot(to, to) - near_ * near_ > r * r) continue;
+        const V3 *q = w + i * 4; for (int k = 0; k < 2; k++) { V3 p0 = q[k], p1 = q[k ? 3 : 1], p2 = q[2], e1 = p1 - p0, e2 = p2 - p0, h = cross(along, e2); float a = dot(e1, h); if (std::fabs(a) < 1e-9f || (b[i].r > 0 && a > 0)) continue;      /* the back of a wall is not there */
+            float f = 1 / a; V3 s = from - p0; float u = f * dot(s, h); if (u < 0 || u > 1) continue; V3 x = cross(s, e1); float v = f * dot(along, x); if (v < 0 || u + v > 1) continue; float t = f * dot(e2, x); if (t > 0 && t < best) best = t; } }
+    return best; }
 bool World::headBlocked(V3 from, V3 to) const {
     if (!current) return false;
     V3 d = to - from; if (length(d) < 0.02f) return false;

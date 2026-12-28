@@ -9,7 +9,7 @@ the game reads past the ends of its tables, and the arm64 build had put them in 
 played by a scripted player on the real first level. For 0.8 that player started 130 points of the story, from the dock to the credits, with the
 story set as it is at that point, and walked, fought and used the gear there. For 0.8.1 the second half was repeated with the second disc in
 (some of its scenes are only there), and the same player fought every boss with the VR weapons or his fists until their life went down.
-It has not been confirmed on a headset yet.
+For 0.8.2, after first word from a real headset, taking weapons and magazines asks for far less precision, the pistol's laser is always on and visible at any distance, and the Codec lists everybody.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -28,8 +28,10 @@ longer steer. Its walls, guards' hearing and running speed still count.
 | Grips | Grab a guard who is within reach; squeeze again to choke |
 | Menu | Tap: pause. Hold: options |
 
-- **Reload by hand:** grab the magazine under the gun, pull it out, take a new one from your hip, push it in. Or press A when it is empty, or switch it to automatic.
+- **Reload by hand:** grab the magazine under the gun, pull it out, take a new one from your hip, push it in. Roughly will do: the hand only has to be near, and a new magazine finds the well by itself. Or press A when it is empty, or switch it to automatic.
 - **Gear on your body:** pistol at the hip, long gun over the shoulder, grenades and mines on the chest strap, items on the other side; bring a ration to your mouth, goggles to your eyes, a box over your head. Everything is the game's own model.
+- **Laser:** on whenever the pistol is in your hand, equally bright at any distance, with a dot where it ends. Bullets of the pistol and the FAMAS fly 60 m instead of 10 and hit where it points.
+- **Codec:** pull the stick down for the list. It shows every frequency there is; the game itself only writes people in once you have talked to them (an option brings that back).
 - **Scopes:** hold the PSG1's scope to your eye, other hand on the barrel. The Stinger's marks lie on what you really see.
 - **Rappel, jeep, torture and the last fight** are first person too, with controls of their own. Lift buttons are pressed with a finger.
 - **By hand:** crouch, lie down, lean and step for real; punch (the third in a row knocks him down); rap on walls; swing to throw. The FAMAS steadies with your second hand.

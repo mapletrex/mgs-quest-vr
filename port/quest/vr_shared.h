@@ -8,7 +8,7 @@ enum {                                                   /* VrScene.flags */
     VR_PLAYER = 1, VR_FIRST_PERSON = 2, VR_ALERT = 4, VR_AIMING = 8, VR_INTRUDE = 16, VR_PAD_OFF = 32,
     VR_BOX = 64, VR_CLIMB = 128, VR_ON_WALL = 256, VR_NVG = 512, VR_THERMAL = 1024, VR_MENU = 2048, VR_GAME_OVER = 4096, VR_RELEASE_FIRE = 8192,
     VR_RADAR_MAP = 16384, VR_RADAR_ON = 32768, VR_LOADING = 65536,
-    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216, VR_CARD = 33554432 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride / saving or loading */
+    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216, VR_CARD = 33554432, VR_CONTACTS = 67108864 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride / saving or loading */
 enum { RIDE_NONE, RIDE_ROPE, RIDE_JEEP, RIDE_FIGHT, RIDE_TABLE };         /* VrScene.ride: down the tower on a rope, at the gun of the jeep, the last fight, strapped to the table. He has other controls there. */
 enum { SCOPE_NONE, SCOPE_RIFLE, SCOPE_LAUNCHER };                             /* VrScene.scope: aiming with the sniper rifle or the Stinger, from his own eyes */
 enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024, ASK_TOUCH_LEFT = 2048, ASK_TOUCH_RIGHT = 4096, ASK_PORT = 8192 };   /* VrScene.ask: what can be done right now */
@@ -52,6 +52,7 @@ typedef struct {
     int32_t gun, mag_size, mag_out, spare;                /* gun: which VR_SEATS, -1 none; mag_out: no magazine in it; spare: rounds left beside those in the gun */
     int32_t prop_model[PROPS]; int16_t prop_lo[PROPS][3], prop_hi[PROPS][3];      /* what was drawn and how big it is */
     float hand[12];                                       /* where the held item was this tick */
+    int32_t beam; float beam_at[3], beam_normal[3];       /* pistol in hand: where its bullet would be stopped by a wall or floor, 0 if by nothing */
     float fog_start, fog_range;                           /* metres; range 0: no fog */
     int32_t scope; float zoom, sway[2];                   /* zoom: 320 is the plain view; sway: how his unsteady hands turn the aim (yaw, pitch, 4096 units) */
     int32_t background[3]; char stage[12];
@@ -79,6 +80,7 @@ typedef struct {                                          /* app to game, sample
     uint32_t ride;                                        /* rope, jeep and last fight from his own eyes too */
     float barrel[2];                                      /* where a scoped weapon points: heading, and down; 4096 a turn */
     uint32_t scope_by_hand;                               /* sniper rifle and Stinger are aimed like the real thing, not on the big screen */
+    uint32_t all_contacts;                                /* the list of Codec frequencies shows every one there is */
     uint32_t by_hand, mag, mag_gone;                      /* reloading is done by hand; what just happened to the magazine; do not draw the one that is part of the rifle */
     int32_t set_weapon, set_item, use_item;               /* taken from or put back on the body: -2 no change, -1 nothing; use_item: eaten or swallowed, -1 none */
 } VrInput;

@@ -60,7 +60,7 @@ void Rig::sample(const Tracked &n, double now) {
         if (choosing() && t.trigger[i] > 0.55f) { window[0] = window[1] = false; swallow[i] = true; }
         if (window[m] && t.primary[m] && now - openedAt > 0.2) window[m] = false;
         if (swallow[i]) { if (t.trigger[i] < 0.2f) swallow[i] = false; t.trigger[i] = 0; t.touch[i] = false; }
-        bool grip = t.squeeze[i] > (gripWas[i] ? 0.35f : 0.6f); if (grip && !gripWas[i]) gripSince[i] = now; gripWas[i] = grip; }
+        bool grip = t.squeeze[i] > (gripWas[i] ? 0.25f : 0.45f); if (grip && !gripWas[i]) gripSince[i] = now; gripWas[i] = grip; }
     if (fp && t.headValid) {
         float x = choosing() || (panel && !riding) ? 0 : t.stickX[m], y = choosing() || panel ? 0 : t.stickY[m], turn = 0; if (std::fabs(y) > std::fabs(x) * 1.5f) x = 0;
         if (settings.snapTurn) { if (std::fabs(x) > 0.7f) { if (turnLatch == 0) { turn = (x > 0 ? -1 : 1) * settings.snapDegrees * 0.0174533f; turnLatch = 1; } } else if (std::fabs(x) < 0.4f) turnLatch = 0; }
@@ -121,7 +121,7 @@ RigFrame Rig::frame(double now) {
     for (int i : last.items) if (i && last.flags & VR_PLAYER) f.pouch = true;
     f.chest = chest; f.gun = last.gun; f.reloads = gear.reloads; f.handsBusy = gear.busy[0] || gear.busy[1] || gear.holdsMagazine(); if (f.firstPerson) for (int i = 0; i < PROPS; i++) { f.prop[i] = gear.prop[i]; f.model[i] = gear.model[i]; } if (f.firstPerson && tipText[0]) { f.tip = tipText; f.tipKey = tipKeyText; }
     if (f.firstPerson) for (int h = 0; h < 2; h++) f.handShift[h] = (handAt(f.worldFromStage, h) - f.worldFromStage * t.grip[h].p).y;
-    f.heldValid = f.firstPerson && t.handValid[m] && !f.ride; if (f.heldValid) memcpy(f.held, f.bone[m].m, sizeof f.held);
+    f.heldValid = f.firstPerson && t.handValid[m] && !f.ride; if (f.heldValid) memcpy(f.held, f.bone[m].m, sizeof f.held); f.laser = f.heldValid && last.weapon == SOCOM && (settings.laserAlways || aiming() || readyHold);
     V3 head = f.worldFromStage * t.head.p; f.body = snake + predicted + correction(now); f.body.y = head.y; f.foot = snake.y; f.eyeAbove = head.y - snake.y; f.outside = length(flat(head - f.body)); return f; }
 /* --- buttons --- */
 uint32_t Rig::weapon() {
@@ -141,7 +141,7 @@ void Rig::input(VrInput &o) {
     std::lock_guard<std::mutex> g(lock); memset(&o, 0, sizeof o); o.set_weapon = o.set_item = -2; o.use_item = -1; o.enabled = t.headValid && !settings.bigScreen; o.push = -1; o.second_port = settings.secondPort; if (!o.enabled) return;
     int m = main(), f = 1 - m; float head = wrapPi(headHeading() + yaw); V3 aim = rotate(t.aim[m].q, {0, 0, -1}); bool aims = aiming() && t.handValid[m];
     o.heading = toGameAngle(aims ? headingOf(aim) + yaw : head); o.head_dir = toGameAngle(head);
-    o.ride = settings.rideInside; o.scope_by_hand = settings.scopeByHand; { float a = aimYaw * 651.8986f; o.barrel[0] = a < 0 ? a + 4096 : a; o.barrel[1] = -aimPitch * 651.8986f; }
+    o.ride = settings.rideInside; o.scope_by_hand = settings.scopeByHand; o.all_contacts = settings.allContacts; { float a = aimYaw * 651.8986f; o.barrel[0] = a < 0 ? a + 4096 : a; o.barrel[1] = -aimPitch * 651.8986f; }
     if (fp && last.flags & VR_RIDE) {                                             /* carried along by the game: its own controls, on your hands */
         uint32_t b = 0; float sx = t.stickX[f], sy = t.stickY[f]; bool a = t.primary[m] || t.trigger[m] > 0.55f, c = t.secondary[m], grip = gripWas[0] || gripWas[1]; asked = predicted = askedAtTick = predictedAtTick = roomAtTick = {};
         if (last.ride == RIDE_ROPE) { if (std::max(std::fabs(sx), std::fabs(sy)) > 0.5f) b |= std::fabs(sy) > std::fabs(sx) ? (sy > 0 ? UP : DOWN) : (sx > 0 ? RIGHT : LEFT); else if (a) b |= DOWN; if (a) { if (beat++ % 7 < 4) b |= CROSS; } else beat = 0;      /* the game wants a second press in the air to let the rope run: keep holding and that happens by itself */ 

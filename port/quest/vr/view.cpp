@@ -32,7 +32,7 @@ void Viewer::lens() {
 void Viewer::begin(double now, const Tracked &tracked) {
     float dt = last > 0 ? clampf(float(now - last), 0, 0.1f) : 0; last = now; t = tracked; f = rig->frame(now); haveScreen = gpu->latestScreen(screen); haveHud = gpu->latestHud(hud); world->smooth = rig->settings.smoothTextures;
     V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson && f.ride != RIDE_ROPE && f.ride != RIDE_JEEP && f.ride != RIDE_TABLE; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; body.chestKnown = true; body.chest = f.chest; body.main = rig->main(); body.prop = f.prop; body.model = f.model; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; }
-    haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd, body);
+    world->laser = f.laser; haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd, body);
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
     lensNear = 0; if (first && f.sight == SCOPE_RIFLE) { lens(); const float *b = f.bone[rig->main()].m; V3 at = V3{b[1] * 76 + b[2] * 137 + b[3], b[5] * 76 + b[6] * 137 + b[7], b[9] * 76 + b[10] * 137 + b[11]} * 0.001f, back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}), to = head - at; float d = length(to);
         float close = clampf((0.36f - d) / 0.14f, 0, 1) * clampf((dot(to, back) / std::max(d, 0.01f) - 0.70f) / 0.2f, 0, 1); lensNear = close * close * (3 - 2 * close); lensAt = {fromAxes(cross(up, back), up, back), at}; }

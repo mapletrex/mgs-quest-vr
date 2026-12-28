@@ -48,6 +48,23 @@ static void tourStep() {
     else if (w[0] == "link") { *(short *)(uintptr_t)(image_symbol("linkvarbuf") + strtoul(w[1].c_str(), 0, 16)) = (short)strtol(w[2].c_str(), 0, 16); next("set"); }      /* one of the game's saved numbers, both hex */
     else if (w[0] == "word") { *(int *)(uintptr_t)image_symbol(w[1].c_str()) = atoi(w[2].c_str()); next("set"); }
     else if (w[0] == "warp") { if (wanted(strtoul(w[1].c_str(), 0, 16))) { short *me = (short *)(uintptr_t)*(uint32_t *)(uintptr_t)image_symbol("GM_PlayerControl"); me[0] = (short)(last.other[0] + num(2)); me[1] = (short)(last.other[1] + 30); me[2] = (short)(last.other[2] + num(3)); next("there"); } else next("NOBODY"); }      /* next to somebody */
+    else if (w[0] == "contacts") { struct Entry { short freq; char name[18]; }; const Entry *e = (const Entry *)(uintptr_t)image_symbol("radio_memory"); const unsigned char *v = (const unsigned char *)(uintptr_t)(image_symbol("linkvarbuf") + atoi(getenv("VARS") ? getenv("VARS") : "0")); printf("[contacts] %d %s:", tourTick, last.stage); for (int i = 0; i < 16; i++) if (e[i].freq) printf(" %d %s,", e[i].freq, e[i].name);
+        auto word = [&](int o) { return (int)*(const short *)(v + o); }; printf(" talks master %d nastasha %d otacon %d meryl %d staff %d deepthroat %x\n", word(0xe), word(0x10), word(0x12), word(0x1f0), word(0x462), v[0x23d]); next("listed"); }
+    else if (w[0] == "call") {      /* open the Codec, tune, talk (or skip, with a third word), hang up */
+        static int at_ = 0, part_ = 0; if (tourTime == 1) at_ = part_ = 0; bool open_ = last.flags & VR_CODEC; int k = tourTime - at_, gap = w.size() > 2 ? 20 : 26; auto to = [&](int p) { part_ = p; at_ = tourTime; };
+        if (part_ == 0) { if (open_) to(1); else if (k % 50 < 3) press("x"); }
+        else if (part_ == 1) { if (k > 90) { *(int *)(uintptr_t)image_symbol("codec_freq_800AB638") = (int)num(1); to(2); } }
+        else if (part_ == 2) { if (k > 20 && k < 24) press("a"); if (k > 150) to(3); }
+        else if (part_ == 3) { if (w.size() > 2) { if (k % gap < 3) press("b"); } else if (k < 2400) { if (k % gap < 3) press("a"); } else if (k % gap < 3) press("b"); if (!open_) to(4); }
+        else if (k > 30) next("hung up"); if (tourTime > 6000) next("STUCK"); }
+    else if (w[0] == "pick") {      /* open the Codec, open its list, go to number n (two to a row), call, skip what is said, hang up */
+        static int at_ = 0, part_ = 0, n = 0; if (tourTime == 1) at_ = part_ = 0, n = (int)num(1); bool open_ = last.flags & VR_CODEC, list = last.flags & VR_CONTACTS; int k = tourTime - at_, R_ = rig.main(); auto to = [&](int p) { part_ = p; at_ = tourTime; }; (void)R_;
+        auto freq = [&]() { return *(int *)(uintptr_t)image_symbol("codec_freq_800AB638"); };
+        if (part_ == 0) { if (open_) to(1); else if (k % 50 < 3) press("x"); }
+        else if (part_ == 1) { if (k > 90) { if (list) { printf("[pick] list open\n"); to(2); } else if (k % 40 < 3) t.stickY[L] = -1; if (k > 600) next("NO LIST"); } }
+        else if (part_ == 2) { if (k > 30 && w.size() > 2 && w[2] == "look") { if (k > 60) { if (k % 40 < 3) press("b"); if (!list) { printf("[pick] list closed, tuned to %d\n", freq()); to(3); } } } else if (k > 47) { if (n >= 2) { if (k % 12 < 2) t.stickY[L] = -1; if (k % 12 == 11) n -= 2; } else if (n == 1) { if (k % 12 < 2) t.stickX[L] = 1; if (k % 12 == 11) n = 0; } else if (k % 12 == 5) { press("a"); } if (!list) { printf("[pick] %d is %d\n", (int)num(1), freq()); to(3); } } }
+        else if (part_ == 3) { if (k > 150 && k % 20 < 3) press("b"); if (!open_) to(4); }
+        else if (k > 30) next("hung up"); if (tourTime > 6000) next("STUCK"); }
     else if (w[0] == "shake") { shaking = tourTime < num(1); if (!shaking) next("ok"); }      /* both hands up and down, about four times a second */
     else if (w[0] == "equip") { if (tourTime == 1) equip = (int)num(1); if (tourTime > 20) next(last.weapon == (int)num(1) ? "ok" : "FAILED"); }      /* without the list */
     else if (w[0] == "shoulder") { shouldered = w.size() < 2 || w[1] != "off"; next("ok"); }

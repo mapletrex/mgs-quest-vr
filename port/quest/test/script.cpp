@@ -47,6 +47,7 @@ static void tourStep() {
     else if (w[0] == "push") { float a = num(2) * 0.0174533f; t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); for (size_t i = 3; i < w.size(); i++) press(w[i]); if (tourTime >= num(1)) next("ok"); }      /* the walking stick, for so many ticks, that way */
     else if (w[0] == "link") { *(short *)(uintptr_t)(image_symbol("linkvarbuf") + strtoul(w[1].c_str(), 0, 16)) = (short)strtol(w[2].c_str(), 0, 16); next("set"); }      /* one of the game's saved numbers, both hex */
     else if (w[0] == "word") { *(int *)(uintptr_t)image_symbol(w[1].c_str()) = atoi(w[2].c_str()); next("set"); }
+    else if (w[0] == "warp") { if (wanted(strtoul(w[1].c_str(), 0, 16))) { short *me = (short *)(uintptr_t)*(uint32_t *)(uintptr_t)image_symbol("GM_PlayerControl"); me[0] = (short)(last.other[0] + num(2)); me[1] = (short)(last.other[1] + 30); me[2] = (short)(last.other[2] + num(3)); next("there"); } else next("NOBODY"); }      /* next to somebody */
     else if (w[0] == "shake") { shaking = tourTime < num(1); if (!shaking) next("ok"); }      /* both hands up and down, about four times a second */
     else if (w[0] == "equip") { if (tourTime == 1) equip = (int)num(1); if (tourTime > 20) next(last.weapon == (int)num(1) ? "ok" : "FAILED"); }      /* without the list */
     else if (w[0] == "shoulder") { shouldered = w.size() < 2 || w[1] != "off"; next("ok"); }

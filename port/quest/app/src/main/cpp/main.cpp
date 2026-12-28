@@ -83,7 +83,7 @@ static bool initXr(App &a) {
     XrLoaderInitInfoAndroidKHR li{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR}; li.applicationVM = a.android->activity->vm; li.applicationContext = a.android->activity->clazz; CHECK(init((XrLoaderInitInfoBaseHeaderKHR *)&li));
     uint32_t n = 0; xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr); std::vector<XrExtensionProperties> all(n, {XR_TYPE_EXTENSION_PROPERTIES}); xrEnumerateInstanceExtensionProperties(nullptr, n, &n, all.data());
     std::vector<const char *> on; auto want = [&](const char *e) { for (auto &x : all) if (!strcmp(x.extensionName, e)) { on.push_back(e); a.have.push_back(e); return; } };
-    want(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME); want(XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME); want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME); want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME); want("XR_EXT_local_floor"); want(XR_FB_RENDER_MODEL_EXTENSION_NAME); want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+    want(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME); want(XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME); want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME); want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME); want("XR_EXT_local_floor"); want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR droid{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR}; droid.applicationVM = a.android->activity->vm; droid.applicationActivity = a.android->activity->clazz;
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO}; ci.next = &droid; strcpy(ci.applicationInfo.applicationName, "Snake VR"); ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34); ci.enabledExtensionCount = (uint32_t)on.size(); ci.enabledExtensionNames = on.data(); CHECK(xrCreateInstance(&ci, &a.instance));
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO}; sg.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY; CHECK(xrGetSystem(a.instance, &sg, &a.system));
@@ -111,16 +111,8 @@ static void sessionStarted(App &a) {
     PFN_xrPerfSettingsSetPerformanceLevelEXT perf = nullptr; if (a.has(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME) && XR_SUCCEEDED(xrGetInstanceProcAddr(a.instance, "xrPerfSettingsSetPerformanceLevelEXT", (PFN_xrVoidFunction *)&perf)) && perf) { perf(a.session, XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT); perf(a.session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT); }
     PFN_xrSetAndroidApplicationThreadKHR th = nullptr; if (a.has(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME) && XR_SUCCEEDED(xrGetInstanceProcAddr(a.instance, "xrSetAndroidApplicationThreadKHR", (PFN_xrVoidFunction *)&th)) && th) th(a.session, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR, gettid()); }
 
-/* The headset knows exactly which controllers you hold and has finished models of them. */
-static void loadPads(App &a, double now) {
-    static PFN_xrEnumerateRenderModelPathsFB list; static PFN_xrGetRenderModelPropertiesFB get; static PFN_xrLoadRenderModelFB load; static double next = 0; static int tries = 0; if ((a.viewer.pad[0].ready() && a.viewer.pad[1].ready()) || now < next || tries >= 40 || !a.has(XR_FB_RENDER_MODEL_EXTENSION_NAME)) return;
-    next = now + 1.5; tries++; if (!list) { xrGetInstanceProcAddr(a.instance, "xrEnumerateRenderModelPathsFB", (PFN_xrVoidFunction *)&list); xrGetInstanceProcAddr(a.instance, "xrGetRenderModelPropertiesFB", (PFN_xrVoidFunction *)&get); xrGetInstanceProcAddr(a.instance, "xrLoadRenderModelFB", (PFN_xrVoidFunction *)&load); }
-    if (!list || !get || !load) return; uint32_t n = 0; if (XR_FAILED(list(a.session, 0, &n, nullptr)) || !n) return; std::vector<XrRenderModelPathInfoFB> all(n, {XR_TYPE_RENDER_MODEL_PATH_INFO_FB}); list(a.session, n, &n, all.data());
-    for (int h = 0; h < 2; h++) { if (a.viewer.pad[h].ready()) continue; XrPath p; xrStringToPath(a.instance, h ? "/model_fb/controller/right" : "/model_fb/controller/left", &p);
-        for (XrRenderModelFlagsFB level : {XR_RENDER_MODEL_SUPPORTS_GLTF_2_0_SUBSET_2_BIT_FB, XR_RENDER_MODEL_SUPPORTS_GLTF_2_0_SUBSET_1_BIT_FB}) { XrRenderModelCapabilitiesRequestFB can{XR_TYPE_RENDER_MODEL_CAPABILITIES_REQUEST_FB}; can.flags = level; XrRenderModelPropertiesFB pr{XR_TYPE_RENDER_MODEL_PROPERTIES_FB}; pr.next = &can; XrResult r = get(a.session, p, &pr);
-            if (r != XR_SUCCESS || pr.modelKey == XR_NULL_RENDER_MODEL_KEY_FB) { if (tries < 3) vrLog("controller model %d: not yet (%d)", h, r); continue; }
-            XrRenderModelLoadInfoFB li{XR_TYPE_RENDER_MODEL_LOAD_INFO_FB}; li.modelKey = pr.modelKey; XrRenderModelBufferFB b{XR_TYPE_RENDER_MODEL_BUFFER_FB}; if (load(a.session, &li, &b) != XR_SUCCESS || !b.bufferCountOutput) continue; std::vector<uint8_t> file(b.bufferCountOutput); b.bufferCapacityInput = b.bufferCountOutput; b.buffer = file.data(); if (load(a.session, &li, &b) != XR_SUCCESS) continue;
-            bool ok = a.viewer.pad[h].load(file.data(), file.size()); vrLog("controller model %d: %s, %zu bytes, %s", h, pr.modelName, file.size(), ok ? "ready" : "not understood"); if (ok) break; } } }
+static void loadPads(App &a) {
+    for (int h = 0; h < 2; h++) { AAsset *f = AAssetManager_open(a.android->activity->assetManager, h ? "controllers/right.glb" : "controllers/left.glb", AASSET_MODE_BUFFER); bool ok = f && a.viewer.pad[h].load(AAsset_getBuffer(f), AAsset_getLength(f)); vrLog("controller model %d: %s", h, ok ? "ready" : "missing"); if (f) AAsset_close(f); } }
 /* Messages, the options panel, and the start of the game thread. */
 static void look(App &a, const Tracked &t, double now) {
     Stage st = shared.stage; bool changed = shared.menu.update(t, shared.settings, now);
@@ -135,6 +127,7 @@ static void look(App &a, const Tracked &t, double now) {
     else a.viewer.front = nullptr;
     if (a.started && a.viewer.guide.lesson != shared.settings.lesson) { shared.settings.lesson = a.viewer.guide.lesson; saveSettings(shared.settings, shared.home + "/settings.txt"); shared.menu.dirty = true; }      /* the walkthrough goes on where it stopped */
     { static int seen = 0; int n = shared.caughtCount; if (n != seen) { if (!seen) a.viewer.guide.notice(std::string("Caught a problem, keep playing: ") + shared.caught, now + 12); seen = n; } }
+    { static int far_ = 0; RigFrame f = shared.rig.frame(now); if (f.limited / 200 != far_ / 200 || (f.limited && !far_)) vrLog("[odd] view held back %d times: him %.2f %.2f %.2f eye %.2f head %.2f %.2f %.2f", f.limited, f.body.x, f.foot, f.body.z, f.eyeAbove, t.head.p.x, t.head.p.y, t.head.p.z); far_ = f.limited; }
     if (now > a.nextNote && st == Stage::Running) { a.nextNote = now + 5; RigFrame f = shared.rig.frame(now); vrLog("[play] flags %x ask %x weapon %d item %d stance %d/%d at %.2f %.2f %.2f speed %.2f eye %.2f foot %.2f out %.2f sticks %.2f %.2f / %.2f %.2f grips %.2f %.2f head %.2f", f.flags, f.ask, f.weapon, f.item, f.bodyStance, f.stance, f.body.x, f.body.y, f.body.z, length(f.travel), f.eyeAbove, f.foot, f.outside, t.stickX[0], t.stickY[0], t.stickX[1], t.stickY[1], t.squeeze[0], t.squeeze[1], t.head.p.y); }      /* for finding out what went wrong */
     /* vibration: weapon kick and hits from what happened, everything else from the game's own rumble */
     bool both = false; float p = shared.rig.takePulse(both); int m = shared.rig.main(); if (p > 0) { buzz(a, m, p, 0.06f); if (both) buzz(a, 1 - m, p, 0.12f); a.rumbleAt = now + 0.06; }
@@ -147,7 +140,7 @@ static bool frame(App &a) {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO}; li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO; li.displayTime = fs.predictedDisplayTime; li.space = a.space; XrViewState vs{XR_TYPE_VIEW_STATE}; XrView v[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}; uint32_t n = 0; CHECK(xrLocateViews(a.session, &li, &vs, 2, &n, v));
         if ((vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
             Tracked t; Pose e[2] = {toPose(v[0].pose), toPose(v[1].pose)}; t.headValid = vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT; t.head = {e[0].q, (e[0].p + e[1].p) * 0.5f}; double now = appNow(); if (a.state == XR_SESSION_STATE_FOCUSED) readControllers(a, fs.predictedDisplayTime, t);
-            look(a, t, now); if (a.state == XR_SESSION_STATE_FOCUSED && !a.viewer.firstPerson()) loadPads(a, now); setPaused(shared.menu.open || a.state != XR_SESSION_STATE_FOCUSED);
+            look(a, t, now); setPaused(shared.menu.open || a.state != XR_SESSION_STATE_FOCUSED);
             Tracked play = t; bool any = t.primary[0] || t.primary[1] || t.secondary[0] || t.secondary[1] || t.trigger[0] > 0.3f || t.trigger[1] > 0.3f; if (shared.menu.open) a.hush = true; else if (!any) a.hush = false;      /* the press that closes the panel is not for Snake */
             if (a.hush) { play.trigger[0] = play.trigger[1] = play.squeeze[0] = play.squeeze[1] = 0; for (int i = 0; i < 2; i++) { play.stickX[i] = play.stickY[i] = 0; play.touch[i] = play.primary[i] = play.secondary[i] = play.stickClick[i] = false; } }
             play.menu = false; shared.rig.sample(play, now); a.viewer.begin(now, t);
@@ -170,8 +163,8 @@ static void events(App &a) {
 void android_main(android_app *android) {
     static App a; a.android = android; android->activity->vm->AttachCurrentThread(&a.env, nullptr); shared.home = "/sdcard/MGSVR"; setpriority(PRIO_PROCESS, 0, -8);
     bool ok = initEgl(a) && initXr(a);
-    if (ok) { shared.world.initRender(); a.viewer.init(&shared.gpu, &shared.world, &shared.rig); a.panel.init(1200, 960); a.viewer.initText();
-        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; shared.menu.onUnstick = [] { shared.rig.unstick(); shared.rig.recenter(); }; shared.menu.onPractice = [] { a.viewer.guide.lesson = 0; }; }
+    if (ok) { shared.world.initRender(); a.viewer.init(&shared.gpu, &shared.world, &shared.rig); a.panel.init(1200, 960); a.viewer.initText(); loadPads(a);
+        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; shared.menu.onUnstick = [] { shared.rig.unstick(); shared.rig.recenter(); }; shared.menu.report = [] { return shared.reportText(); }; shared.menu.onPractice = [] { a.viewer.guide.lesson = 0; }; }
     else { vrLog("startup failed"); ANativeActivity_finish(android->activity); }
     while (!android->destroyRequested) {
         int ev; android_poll_source *src = nullptr; int timeout = ok && a.running ? 0 : 50; while (ALooper_pollOnce(timeout, nullptr, &ev, (void **)&src) >= 0) { if (src) src->process(android, src); timeout = 0; }

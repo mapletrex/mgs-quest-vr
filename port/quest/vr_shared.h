@@ -52,6 +52,7 @@ typedef struct {                                          /* app to game, sample
     float head[12]; int32_t head_dir;                     /* your eyes: local (x right, y down, z forward) to world */
     float throw_velocity[3], throw_from[3];               /* the hand at the moment it let go: world units per tick, and where */
     uint32_t strike; float strike_at[3], strike_dir[3];   /* a real tap (1) or punch (2) with either fist */
+    uint32_t original;                                    /* let the game's own running move him */
     uint32_t unstick;                                     /* put him back on the last good ground */
     uint32_t second_port;                                 /* controller in port 2 */
     uint32_t steer;                                       /* scope and launcher views follow the hand */

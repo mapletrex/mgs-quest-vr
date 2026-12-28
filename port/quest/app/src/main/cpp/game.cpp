@@ -16,7 +16,9 @@
 #include <ucontext.h>
 #include <unistd.h>
 Shared shared; static FILE *logFile; static std::mutex logLock;
-void vrLog(const char *f, ...) { char b[1000]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); __android_log_print(ANDROID_LOG_INFO, "snakevr", "%s", b); std::lock_guard<std::mutex> g(logLock); if (logFile) { fprintf(logFile, "%s\n", b); fflush(logFile); } }
+void vrLog(const char *f, ...) { char b[1000]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); __android_log_print(ANDROID_LOG_INFO, "snakevr", "%s", b); std::lock_guard<std::mutex> g(logLock); if (logFile) { fprintf(logFile, "%s\n", b); fflush(logFile); }
+    for (const char *k : {"[odd]", "[spot]", "rescue:", "[caught]", "CAUGHT", "last time:", "unstick:"}) if (const char *at = strstr(b, k)) { std::lock_guard<std::mutex> r(shared.reportLock); if (shared.report.size() >= 22) shared.report.erase(shared.report.begin() + 6); shared.report.push_back(at); break; } }
+std::string Shared::reportText() { std::lock_guard<std::mutex> r(reportLock); std::string m = "Snake VR 0.6"; for (auto &l : report) m += "\n" + l; return m; }
 static uint64_t mono() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 double appNow() { return mono() / 1e9; }
 
@@ -84,7 +86,7 @@ struct Start { EGLDisplay d; EGLContext c; EGLSurface s; std::vector<std::string
 static void *gameThread(void *p) {
     Start *st = (Start *)p; gameId = pthread_self(); pthread_setname_np(pthread_self(), "game"); static char alt[65536]; stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt; sigaltstack(&ss, nullptr);
     struct sigaction sa{}; sa.sa_sigaction = crashed; sa.sa_flags = SA_SIGINFO | SA_ONSTACK; for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, &oldAction[s]);
-    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.5 started");
+    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.6 started");
     if (FILE *f = fopen((shared.home + "/log-previous.txt").c_str(), "r")) { char l[500]; std::string why; while (fgets(l, sizeof l, f)) if (!strncmp(l, "CRASH ", 6)) { why = l; for (int k = 0; k < 4 && fgets(l, sizeof l, f) && l[0] == ' '; k++) why += l; } fclose(f);
         if (!why.empty()) { vrLog("last time: %s", why.c_str()); shared.startTap = false; std::string m = "The game crashed last time. Sorry.\nPlease send a picture of this:\n"; for (size_t k = 0; k < why.size() && k < 500;) { size_t e = why.find('\n', k); if (e == std::string::npos) e = why.size(); for (size_t c = k; c < e; c += 50) m += "\n" + why.substr(c, std::min<size_t>(50, e - c)); k = e + 1; } m += "\n\nPress A to play."; shared.say(Stage::NoDiscs, m); while (!shared.startTap) usleep(100000); } }
     if (!eglMakeCurrent(st->d, st->s, st->s, st->c)) { shared.say(Stage::Stopped, "Could not set up graphics for the game."); return nullptr; }

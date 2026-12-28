@@ -12,4 +12,6 @@
 
 Metal Gear Solid is © Konami. No game code or data is stored in this repository or in its releases. You need your own copy of the game.
 
-Fetched while the app is built, not stored here: [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) and [Basis Universal](https://github.com/BinomialLLC/basis_universal) (Apache 2.0) with [zstd](https://github.com/facebook/zstd) (BSD), which read the controller models the headset provides.
+Controller models: `port/quest/app/src/main/assets/controllers` from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) (MIT, licence beside the files).
+
+Fetched while the app is built, not stored here: [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) and [stb_image](https://github.com/nothings/stb) (MIT or public domain), which read those models.

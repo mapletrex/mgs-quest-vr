@@ -9,7 +9,12 @@ static V3 flat(V3 v) { return {v.x, 0, v.z}; }
 static float &axis(V3 &v, int k) { return k ? v.z : v.x; }
 /* --- where you are --- */
 V3 Rig::correction(double now) const { float k = clampf(float((now - tickAt) / 0.0333), 0, 1), y = std::exp(-float(now - tickAt) / 0.07f); return {err.x * (1 - k), err.y * y, err.z * (1 - k)}; }
-Pose Rig::worldFrom(double now) const { Quat q = yawQuat(yaw); return {q, snake + predicted + correction(now) + V3{0, lift + extra + settings.heightOffset, 0} - rotate(q, flat(anchor))}; }
+Pose Rig::worldFrom(double now) const {
+    Quat q = yawQuat(yaw); Pose w{q, snake + predicted + correction(now) + V3{0, lift + extra + settings.heightOffset, 0} - rotate(q, flat(anchor))};
+    /* Whatever happens elsewhere: your eyes stay within reach of him, and between the floor and a tall person's height. */
+    V3 eye = w * t.head.p, off = eye - snake, side = flat(off); float d = length(side), high = std::max(2.1f, t.head.p.y + std::max(0.f, settings.heightOffset) + 0.1f), y = clampf(off.y, 0.15f, high); if (!(d < 1e6f) || !(std::fabs(off.y) < 1e6f)) { limited++; return {q, snake + V3{0, 1.6f, 0} - rotate(q, t.head.p)}; }
+    if (d > 0.7f) { w.p = w.p - side * ((d - 0.7f) / d); limited++; } if (std::fabs(y - off.y) > 0.001f) { w.p.y += y - off.y; if (std::fabs(y - off.y) > 0.05f) limited++; }
+    return w; }
 void Rig::align(const VrScene &s) {                /* face the way Snake faces, standing exactly where he stands */
     yaw = wrapPi(fromGameAngle(s.facing) - headHeading()); standing = clampf(t.head.p.y, 0.2f, 2.2f); slowEye = standing;
     extra = standing < 1.3f ? settings.seatedEye - standing : 0;                    /* playing seated */
@@ -61,13 +66,14 @@ void Rig::sample(const Tracked &n, double now) {
         slowEye += (t.head.p.y - slowEye) * clampf(dt / 0.35f, 0, 1);
         float target = 0, eye = slowEye + extra + settings.heightOffset; if (last.stance == VR_SQUAT || (rise && last.stance == VR_STAND)) target = eye > 1.15f ? 1.05f - eye : 0; else if (last.stance == VR_GROUND || last.flags & VR_INTRUDE) target = (last.flags & VR_INTRUDE ? 0.30f : 0.42f) - eye;
         if (last.flags & VR_BOX) target = std::min(target, 0.85f - eye);
-        if (last.ceiling < 30000 && last.ceiling > last.foot + 300) target = std::min(target, (last.ceiling - last.foot) * MM - 0.10f - eye);
+        if (last.ceiling < 30000 && last.ceiling > last.foot + 300) target = std::min(target, std::max((last.ceiling - last.foot) * MM - 0.10f, last.stance == VR_STAND ? 1.35f : 0.3f) - eye);
         lift += (std::min(target, 0.f) - lift) * clampf(dt / 0.12f, 0, 1);
         /* Walking: straight from the stick, every headset frame. */
         float sx = choosing() ? 0 : t.stickX[f], sy = choosing() ? 0 : t.stickY[f], tilt = clampf((std::sqrt(sx * sx + sy * sy) - 0.15f) / 0.77f, 0, 1); V3 dir{}; float speed = 0; bool free = last.flags & VR_FREE && !(last.flags & VR_MENU);
         if (tilt > 0) { float way = (settings.moveByHand && t.handValid[f] ? headingOf(rotate(t.aim[f].q, {0, 0, -1})) : headHeading()) + yaw - std::atan2(sx, sy); dir = {std::sin(way), 0, std::cos(way)};
-            float run = clampf(last.run_speed > 0 ? last.run_speed * 0.03f : 4.f, 2.5f, 5.f) * settings.speed, top = last.flags & VR_INTRUDE || last.stance == VR_GROUND ? 0.18f : last.stance == VR_SQUAT || rise ? 0.42f : last.flags & VR_BOX ? 0.35f : aiming() ? 0.55f : 1.f;
+            float run = clampf(last.run_speed > 0 ? last.run_speed * 0.036f : 2.4f, 2.0f, 3.6f) * settings.speed, top = last.flags & VR_INTRUDE || last.stance == VR_GROUND ? 0.18f : last.stance == VR_SQUAT || rise ? 0.42f : last.flags & VR_BOX ? 0.35f : aiming() ? 0.55f : 1.f;
             speed = std::min(run * (0.25f * tilt + 0.75f * tilt * tilt), run * top); }
+        if (settings.originalWalk) speed = 0;
         V3 goal = dir * (free ? speed : 0); travel = travel + (goal - travel) * clampf(dt / 0.045f, 0, 1); if (!free) travel = {}; speedNow = length(travel);     /* a hint of weight, far too short to feel as lag */
         if (now - tickAt < 0.12) { V3 d = travel * dt; asked = asked + d; predicted = predicted + V3{d.x * open[0][d.x > 0], 0, d.z * open[1][d.z > 0]}; }
         float go = speedNow > 0.2f ? 1.f : 0; if (!settings.snapTurn && std::fabs(x) > 0.2f) go = 1; motion += (go - motion) * clampf(dt / 0.15f, 0, 1);
@@ -93,7 +99,7 @@ void Rig::place(const Pose &w, int h, bool holding, float *o) const {
     const VrArm &a = last.arm[h]; V3 palm = a.hand >= 0 && a.palm[1] < -10 ? V3{a.palm[0], a.palm[1], a.palm[2]} : V3{0, -72, 0}; if (holding && h == 0) { const VrArm &r = last.arm[1]; if (r.hand >= 0 && r.palm[1] < -10) palm = {-r.palm[0], r.palm[1], r.palm[2]}; }
     V3 p = handAt(w, h) * 1000 - (x * palm.x + y * palm.y + z * palm.z); V3 c[4] = {x, y, z, p}; for (int i = 0; i < 4; i++) { o[i] = c[i].x; o[4 + i] = c[i].y; o[8 + i] = c[i].z; } }
 RigFrame Rig::frame(double now) {
-    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.ask = last.ask; f.motion = motion; f.worldFromStage = worldFrom(now); int m = main(); f.weaponsOpen = window[m]; f.itemsOpen = window[1 - m]; f.stance = stance(); f.bodyStance = last.stance; f.weapon = have ? last.weapon : -1; f.item = have ? last.item : -1; f.ammo = last.ammo; f.thick = last.arm[1 - m].thick; f.scope = scope(); f.travel = travel; f.headYaw = headHeading() + yaw;
+    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.ask = last.ask; f.motion = motion; f.worldFromStage = worldFrom(now); int m = main(); f.weaponsOpen = window[m]; f.itemsOpen = window[1 - m]; f.stance = stance(); f.bodyStance = last.stance; f.weapon = have ? last.weapon : -1; f.item = have ? last.item : -1; f.ammo = last.ammo; f.limited = limited; f.thick = last.arm[1 - m].thick; f.scope = scope(); f.travel = travel; f.headYaw = headHeading() + yaw;
     if (f.firstPerson) for (int h = 0; h < 2; h++) if ((f.boneValid[h] = t.handValid[h])) place(f.worldFromStage, h, h == m && last.weapon >= 0, f.bone[h].m);
     if (f.firstPerson) for (int h = 0; h < 2; h++) f.handShift[h] = (handAt(f.worldFromStage, h) - f.worldFromStage * t.grip[h].p).y;
     f.heldValid = f.firstPerson && t.handValid[m]; if (f.heldValid) memcpy(f.held, f.bone[m].m, sizeof f.held);
@@ -129,11 +135,11 @@ void Rig::input(VrInput &o) {
         V3 ear = t.head * V3{f == 0 ? -0.1f : 0.1f, -0.02f, 0}; if (settings.gestures && !cool && t.handValid[f] && length(t.grip[f].p - ear) < 0.17f && t.trigger[f] > 0.6f) { tapCodec = 2; cool = 45; }          /* hand to ear: Codec */
         o.buttons = b; if (stance() == 1 && t.trigger[m] > 0.08f && !(last.flags & VR_MENU)) rise = 30; else if (rise) rise--;      /* he cannot use a weapon while crouched: he rises for the shot, your eyes stay behind cover */
         if (stance() != 1) rise = 0;
-        o.stance = rise ? 0 : stance(); o.running = speedNow > 1.9f && !aiming();
+        o.stance = rise ? 0 : stance(); o.running = speedNow > 1.3f && !aiming(); o.original = settings.originalWalk;
         float sx = t.stickX[f], sy = t.stickY[f]; if (!choosing() && sx * sx + sy * sy > 0.16f) o.push = toGameAngle(head - std::atan2(sx, sy));
         /* The step for this tick: the stick, plus your own feet. Small leans move your head, not Snake, unless he is walking anyway. */
         V3 off = rotate(yawQuat(yaw), flat(t.head.p) - anchor); float d = length(off), slack = speedNow > 0.2f ? 0.f : 0.10f; roomAtTick = {};
-        if (d > 0.35f && d < 1.5f && speedNow < 3) { float over = d - 0.35f; if (last.flags & VR_FREE && last.tick && std::min(open[0][off.x > 0], open[1][off.z > 0]) < 0.5f) { anchor = anchor + rotate(yawQuat(-yaw), off * (over / d)); off = off * (0.35f / d); d = 0.35f; } }      /* leaning into a wall slides the room along instead of leaving you outside */
+        if (d > 0.35f && d < 1.5f && speedNow < 3) { float over = d - 0.35f; if (last.flags & VR_FREE && last.tick && (settings.originalWalk || std::min(open[0][off.x > 0], open[1][off.z > 0]) < 0.5f)) { anchor = anchor + rotate(yawQuat(-yaw), off * (over / d)); off = off * (0.35f / d); d = 0.35f; } }      /* leaning into a wall slides the room along instead of leaving you outside */
         if (d >= 1.5f) anchor = flat(t.head.p); else if (d > slack && last.flags & VR_FREE) { V3 s = off * ((d - slack) / d); float l = length(s); if (l > 0.12f) s = s * (0.12f / l); roomAtTick = s; }                /* 1.5 m at once: tracking jumped */
         askedAtTick = asked; predictedAtTick = predicted; o.step[0] = (asked.x + roomAtTick.x) * 1000; o.step[1] = (asked.z + roomAtTick.z) * 1000;
         o.hand_valid = t.handValid[m]; if (o.hand_valid) place(worldFrom(sampled), m, last.weapon >= 0, o.hand);

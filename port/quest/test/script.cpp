@@ -8,7 +8,7 @@ static Rig rig; static Tracked t; static int tick; static VrScene last{}; static
 static float ramp(int a, int b) { return clampf((tick - a) / float(b - a), 0, 1); }
 /* PLAY picks what the pretend player does; each starts at game tick 100. */
 static void player() {
-    if (!tick) { rig.settings.wristRadar = !getenv("NO_WRIST"); if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("BIG")) rig.settings.bigScreen = true; if (getenv("LEFTY")) rig.settings.leftHanded = true; }
+    if (!tick) { rig.settings.wristRadar = !getenv("NO_WRIST"); if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("BIG")) rig.settings.bigScreen = true; if (getenv("ORIGINAL")) rig.settings.originalWalk = true; if (getenv("FAST")) rig.settings.speed = atof(getenv("FAST")); if (getenv("LEFTY")) rig.settings.leftHanded = true; }
     const char *m = getenv("PLAY"); std::string play = m ? m : ""; float yaw = 0, pitch = -0.15f; V3 at{0.1f, 1.72f, 0.2f}; int k = tick - 100; int R = rig.main(), L = 1 - R; float side = R ? 1.f : -1.f;
     t = {}; t.headValid = t.handValid[0] = t.handValid[1] = true; V3 hand{0.18f * side, -0.22f, -0.42f};
     if (play == "walk") { at.z -= 1.0f * ramp(100, 160); at.x += 0.6f * ramp(170, 200); }              /* real steps */
@@ -22,6 +22,7 @@ static void player() {
     if (play == "crawl") { if ((k > 0 && k < 6) || (k > 20 && k < 26)) t.stickY[R] = -1; if (k > 60 && k < 130) t.stickY[L] = 1; if ((k > 150 && k < 156) || (k > 175 && k < 181)) t.stickY[R] = 1; }
     if (play == "liedown") { at.y -= 1.1f * ramp(110, 140); if (k > 90 && k < 130) t.stickY[L] = 1; at.y += 1.1f * ramp(250, 280); }      /* for real */
     if (play == "corner" && k > 0 && last.magic) { static const float to[6][2] = {{-1.6f, -1.8f}, {-3.0f, -1.0f}, {-2.6f, 3.3f}, {2.95f, -1.5f}, {-3.9f, 3.9f}, {-3.9f, 3.2f}}; int g = k / 130 % 6; float x = to[g][0] - last.player[0] * 0.001f, z = to[g][1] - last.player[2] * 0.001f, a = headingOf({x, 0, z}) + 0.5f * std::sin(k * 0.7f); t.stickX[L] = -std::sin(a); t.stickY[L] = std::cos(a); }
+    if (play == "dock" && k > 0) { static float a = 0; if (k % 23 == 1) a = (rand() % 200 - 100) * 0.012f + (k / 23 % 5 == 4 ? 3.14f : 0); if (k == 1) srand(getenv("SEED") ? atoi(getenv("SEED")) : 1); t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); }
     if (play == "fuzz" && k > 0) { static float a, y; if (k % 11 == 1) a = rand() % 628 / 100.f; if (k % 37 == 1) y = rand() % 628 / 100.f; yaw = y; t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); at.x += 0.25f * std::sin(k * 0.09f); if (k % 400 > 330) t.stickY[R] = k % 20 < 6 ? (k % 400 < 365 ? -1.f : 1.f) : 0; if (k == 1) srand(getenv("SEED") ? atoi(getenv("SEED")) : 1); }
     if (play == "soft" && k > 0 && k < 90) t.stickY[L] = 0.5f;                                              /* a quiet step */
     if (play == "crouchshot") { if (k > 0 && k < 6) t.stickY[R] = -1; if (k > 40) { t.touch[R] = true; t.trigger[R] = k % 40 < 5 ? 1.f : 0; } }

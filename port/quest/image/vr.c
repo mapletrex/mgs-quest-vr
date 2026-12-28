@@ -210,6 +210,11 @@ static void Capture(int which) {
     if (GM_GameStatus & (STATE_DEMO | STATE_PADDEMO)) scene.flags |= VR_SCENE;
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
     scene.ask = 0; if (fp) { Situation(); Skeleton(); }
+    if (fp && was && c) {                                                                    /* write down anything that should not happen, for the problem report */
+        static SVECTOR p; static int tick, told, steps; int dx = c->mov.vx - p.vx, dy = c->mov.vy - p.vy, dz = c->mov.vz - p.vz, d = SquareRoot0(dx * dx + dz * dz); steps++;
+        if (GV_Time == tick + 1 && (d > 260 || dy > 450 || dy < -450) && told < 40) { told++; printf("[odd] jump %d,%d,%d to %d,%d,%d floor %d/%d on %d r %d flags %x status %x map %x step %d,%d\n", p.vx, p.vy, p.vz, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->skip_flag, GM_PlayerStatus, c->map ? c->map->index : 0, (int)input.step[0], (int)input.step[1]); }
+        if (steps == 1 || steps == 60 || steps == 300) printf("[spot] %s %d,%d,%d floor %d/%d on %d r %d height %d status %x run %d\n", scene.stage, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->height, GM_PlayerStatus, (int)scene.run_speed);
+        p = c->mov; tick = GV_Time; }
     if (fp != was) printf("[vr] %s\n", fp ? "first person" : "big screen");
     was = fp; host_vr_scene(&scene); }
 
@@ -279,38 +284,63 @@ static int Free(void) {
 
 /* Through a scope the view is the game's own; turning your hand turns it. */
 static int Steering(void) { return input.enabled && input.steer && (GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & PLAYER_ATTACK) && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
-/* Whatever goes wrong, he never leaves the level: no shove through a wall, no drop into nothing. */
-static SVECTOR good; static MAP *good_map; static int good_known, lost;
-static int Moved(CONTROL *c) { for (int i = 0; i < c->n_msg; i++) if (c->msg[i].message[0] == HASH_MOVE2 || c->msg[i].message[0] == HASH_MAP) return 1; return 0; }
-static void Guard(CONTROL *c, SVECTOR *from, int asked) {
-    int dx = c->mov.vx - from->vx, dz = c->mov.vz - from->vz, went = SquareRoot0(dx * dx + dz * dz), cap = asked + 70, fix = 0; void *hzd = c->map->hzd;
-    if (Moved(c)) good_known = lost = 0;                                                    /* lifts and doors may put him anywhere */
-    else if (went > cap) { c->mov.vx = from->vx + dx * cap / went; c->mov.vz = from->vz + dz * cap / went; fix = 1; }      /* pushed out of a tight corner: gently */
-    int floor_ = HZD_LevelHazardCheck(hzd, &c->mov, HZD_CHK_FLOOR) & 1;
-    if (!floor_) { lost++; if (good_known && good_map == c->map) { SVECTOR back = *from; if (lost == 1 && (HZD_LevelHazardCheck(hzd, &back, HZD_CHK_FLOOR) & 1)) c->mov = back; else c->mov = good; fix = 1; printf("[vr] rescue: no ground at %d %d %d, back to %d %d %d\n", from->vx, from->vy, from->vz, c->mov.vx, c->mov.vy, c->mov.vz); } }
-    else { lost = 0; if (c->grounded & 1) { good = c->mov; good_map = c->map; good_known = 1; } }
-    if (fix) { HZD_LevelHazardCheck(hzd, &c->mov, HZD_CHK_FLOOR); DG_SetPos2(&c->mov, &c->rot); } }
-static SVECTOR trail[8]; static MAP *trail_map[8]; static int trail_n;
-static void Unstick(CONTROL *c) {                                                           /* asked for in the options: a step or two back in time */
-    if (trail_n && trail_map[(trail_n - 1) & 7] == c->map) { int k = trail_n > 7 ? trail_n - 7 : 0; while (trail_map[k & 7] != c->map) k++; c->mov = trail[k & 7]; trail_n = k + 1; printf("[vr] unstick: to %d %d %d\n", c->mov.vx, c->mov.vy, c->mov.vz); } }
+/* ---- walking ----
+ * The game pushes Snake out of walls after each step, and assumes the small steps of his own run. Next to two crates that do not quite line up,
+ * a larger step can throw him up to 1.8 m, straight through one of them. So the way is worked out here first, a few centimetres at a time:
+ * never through a wall, never off the floor. The game then only has to accept the result. */
+static int Room(CONTROL *c, SVECTOR *p, SVECTOR *v) {                                       /* distance to the nearest wall at this spot (v: toward it), at most 500 */
+    SVECTOR at = *p, near[2]; if (HZD_NearHazardCheck(c->map->hzd, &at, 500, HZD_CHK_SEGMENT, c->seg_flag) <= 0) return 500;
+    HZD_GetNearVector(near); *v = near[0]; v->vy = 0; return SquareRoot0(near[0].vx * near[0].vx + near[0].vz * near[0].vz); }
+static int Ground(CONTROL *c, int x, int y, int z, int *level) { SVECTOR p = {x, y, z}; int l[2]; if (!(HZD_LevelHazardCheck(c->map->hzd, &p, HZD_CHK_FLOOR) & 1)) return 0; HZD_GetLevelHeight(l); *level = l[0]; return 1; }
+static int Fits(CONTROL *c, SVECTOR *from, SVECTOR *to, int radius, int had) {                 /* may he stand there, coming from here? */
+    SVECTOR v; int room = Room(c, to, &v), level; if (room < radius - 25 && room < had) return 0;      /* already squeezed in: only ways out */
+    if ((from->vx != to->vx || from->vz != to->vz) && HZD_OnlineHazardCheck(c->map->hzd, from, to, HZD_CHK_SEGMENT, c->seg_flag)) return 0;
+    if (!Ground(c, to->vx, c->mov.vy, to->vz, &level)) return 0;
+    return level < c->levels[0] + 600 || c->levels[0] < -30000; }
+static void Walk(CONTROL *c, const int *want, SVECTOR *end) {
+    SVECTOR p = c->mov; int radius = c->r_sphere > 450 ? 450 : c->r_sphere, far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), n = far_ / 40 + 1, level; if (c->hzd_height != -0x7fff) p.vy = c->hzd_height;
+    int known = Ground(c, p.vx, c->mov.vy, p.vz, &level); if (c->levels[0] < -30000) p.vy = c->mov.vy - c->height + 750;
+    for (int i = 0; i < n; i++) {
+        int dx = want[0] * (i + 1) / n - want[0] * i / n, dz = want[1] * (i + 1) / n - want[1] * i / n; SVECTOR v = {0}, best = p; int had = Room(c, &p, &v), done = 0;
+        for (int way = 0; way < 3 && !done; way++) {                                         /* straight on; else along x; else along z */
+            SVECTOR q = p; if (way != 2) q.vx += dx; if (way != 1) q.vz += dz; if (way && (way == 1 ? !dx : !dz)) continue;
+            for (int k = 0; k < 6; k++) { int room = Room(c, &q, &v); if (room >= radius || room == 0) break; int out = radius - room; if (out > 60) out = 60; q.vx -= v.vx * out / room; q.vz -= v.vz * out / room; }      /* slide: out of the nearest wall, by no more than he is in it */
+            if (known ? Fits(c, &p, &q, radius, had) : !HZD_OnlineHazardCheck(c->map->hzd, &p, &q, HZD_CHK_SEGMENT, c->seg_flag)) best = q, done = 1; }
+        if (!done) break;
+        p = best; }
+    end->vx = p.vx; end->vz = p.vz; }
+static SVECTOR good; static MAP *good_map; static CONTROL *good_for; static char good_stage[12];
+static SVECTOR trail[8]; static int trail_n;
+static int Same(CONTROL *c) { const char *n = GM_GetArea(0); return good_for == c && good_map == c->map && n && !strncmp(good_stage, n, 11); }      /* still the same visit to the same place */
+static void Remember(CONTROL *c) {
+    if (!Same(c)) { const char *n = GM_GetArea(0); good_for = c; good_map = c->map; strncpy(good_stage, n ? n : "", 11); trail_n = 0; }
+    good = c->mov; if (!trail_n || !(GV_Time & 63)) trail[trail_n++ & 7] = good; }
+static void Settle(CONTROL *c) { int r = c->r_sphere, t = c->skip_flag; c->step.vx = c->step.vy = c->step.vz = 0; c->r_sphere = 1; c->skip_flag |= CTRL_SKIP_TRAP; c->levels[0] = -32000; GM_ActControl(c); c->r_sphere = r; c->skip_flag = t; }      /* let the game work out height and floor here */
+static void Unstick(CONTROL *c) { if (!trail_n || !Same(c)) return; c->mov = trail[trail_n > 7 ? trail_n & 7 : 0]; trail[0] = c->mov; trail_n = 1; Settle(c); printf("[vr] unstick: to %d %d %d\n", c->mov.vx, c->mov.vy, c->mov.vz); }      /* asked for in the options: some seconds back in time */
 static int touching, touch_dir;                                       /* the wall you are standing against */
 static int Drive(GV_ACT *a) {
     CONTROL *c = GM_PlayerControl; scene.granted[0] = scene.granted[1] = 0;
     if (c && input.unstick && c->map) Unstick(c);
-    if (c && good_known && good_map == c->map && !(GV_Time & 63)) { trail[trail_n & 7] = good; trail_map[trail_n & 7] = c->map; trail_n++; }
     if (c && Steering()) { c->turn.vy = (c->turn.vy + input.steer_yaw) & 4095; int x = c->turn.vx + input.steer_pitch; c->turn.vx = x < -512 ? -512 : x > 512 ? 512 : x; return Usual(a); }
-    if (!Active() || !c || c->r_sphere < 0 || !Free()) return Usual(a);
+    if (!Active() || !c || c->r_sphere < 0 || !Free() || !c->map) return Usual(a);
+    if (input.original) { if (!Usual(a)) GM_ActControl(c); if (c->grounded & 1 && c->levels[0] > -30000) Remember(c); return 1; }
     int own = c->step.vx * c->step.vx + c->step.vz * c->step.vz;                            /* learn how fast he runs, so guards and timers stay fair */
-    if ((GM_PlayerStatus & PLAYER_MOVE) && GM_PlayerStance == 0 && own > 60 * 60 && own < 400 * 400) { float v = (float)SquareRoot0(own); scene.run_speed = scene.run_speed ? scene.run_speed + (v - scene.run_speed) * 0.1f : v; }
+    if ((GM_PlayerStatus & PLAYER_MOVE) && GM_PlayerStance == 0 && own > 25 * 25 && own < 250 * 250) { float v = (float)SquareRoot0(own); scene.run_speed = scene.run_speed ? scene.run_speed + (v - scene.run_speed) * 0.1f : v; }
     if (!(GM_PlayerStatus & PLAYER_CAUTION)) c->rot.vy = c->turn.vy = input.heading;
     static float left[2]; int want[2], before[2] = {c->mov.vx, c->mov.vz};                  /* carry fractions of a millimetre over */
     for (int k = 0; k < 2; k++) { float w = input.step[k] + left[k]; w = w > 330 ? 330 : w < -330 ? -330 : w; want[k] = (int)w; left[k] = w - want[k]; }
-    /* Short steps, so the game never has to guess which side of a wall you came from. */
-    { int far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]); if (far_ > 210) { want[0] = want[0] * 210 / far_; want[1] = want[1] * 210 / far_; } }
-    c->step.vx = want[0]; c->step.vz = want[1]; SVECTOR from = c->mov; int trap = c->skip_flag & CTRL_SKIP_TRAP; c->skip_flag |= CTRL_SKIP_TRAP;      /* nothing may be triggered from a place he is not allowed to be */
-    if (!Usual(a)) GM_ActControl(c);
-    c->skip_flag = (c->skip_flag & ~CTRL_SKIP_TRAP) | trap; Guard(c, &from, SquareRoot0(want[0] * want[0] + want[1] * want[1]));
-    if (!trap) { c->evt.coord = c->mov; c->evt.coord.pad = c->rot.vy; HZD_EnterTrap(c->map->hzd, &c->evt); }
+#ifdef VR_TEST_SCENE
+    extern int vr_test_old; if (vr_test_old) { c->step.vx = want[0]; c->step.vz = want[1]; GM_ActControl(c); goto moved; }
+#endif
+    { int far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), r = c->r_sphere, level; if (far_ > 210) { want[0] = want[0] * 210 / far_; want[1] = want[1] * 210 / far_; }
+        SVECTOR to = c->mov; if (want[0] || want[1] || r < 450) Walk(c, want, &to); int dx = to.vx - c->mov.vx, dz = to.vz - c->mov.vz;
+        c->mov.vx = to.vx; c->mov.vz = to.vz; c->step.vx = c->step.vz = 0; c->r_sphere = 1; if (!Usual(a)) GM_ActControl(c);      /* height, turning, messages, trigger zones: the game's own */
+        c->r_sphere = r; c->step.vx = dx; c->step.vz = dz;
+        if (Ground(c, c->mov.vx, c->mov.vy, c->mov.vz, &level)) { if (c->grounded & 1) Remember(c); }
+        else if (Same(c)) { printf("[vr] rescue: no ground at %d %d %d, back to %d %d %d\n", c->mov.vx, c->mov.vy, c->mov.vz, good.vx, good.vy, good.vz); c->mov = good; Settle(c); } }
+#ifdef VR_TEST_SCENE
+moved:
+#endif
     touching = c->n_touches > 0; if (touching) touch_dir = GV_VecDir2(&c->vecs[0]);
     if (GM_Weapon != WP_C4) c->n_touches = 0;                                                /* no pressing yourself flat by accident; only charges need a wall at your back */
     for (int k = 0; k < 2; k++) { int moved = (k ? c->mov.vz : c->mov.vx) - before[k], w = want[k]; scene.granted[k] = w > 0 ? (moved < 0 ? 0 : moved > w ? w : moved) : (moved > 0 ? 0 : moved < w ? w : moved); }
@@ -400,7 +430,7 @@ void __wrap_GV_UpdatePadSystem(void) {
         if (!menu) {
             if (Lowering()) b &= ~PAD_SQUARE;
             b |= StanceButton(&crawl);
-            if (Holding()) dir = input.push;                                                 /* dragging a guard: his own animation leads */
+            if (Holding() || input.original) dir = input.push;                                                 /* dragging a guard: his own animation leads */
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }
             else if (GM_PlayerStatus & PLAYER_CAUTION) dir = -1;                             /* come away from the wall */
             else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it */

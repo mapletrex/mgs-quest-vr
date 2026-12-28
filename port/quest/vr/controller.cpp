@@ -1,18 +1,18 @@
 #include "controller.h"
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
-#include "basisu_transcoder.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#include "stb_image.h"
 static const char *VS = R"(layout(location=0) in vec3 a_p; layout(location=1) in vec3 a_n; layout(location=2) in vec2 a_uv; uniform mat4 u_vp, u_m; out vec3 v_n; out vec2 v_uv; void main() { v_n = mat3(u_m) * a_n; v_uv = a_uv; gl_Position = u_vp * u_m * vec4(a_p, 1.0); })";
-static const char *FS = R"(in vec3 v_n; in vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_c; layout(location=0) out vec4 o; void main() { vec4 c = texture(u_tex, v_uv) * u_c; vec3 n = normalize(v_n); float l = 0.62 + 0.38 * max(dot(n, normalize(vec3(0.3, 0.9, 0.35))), 0.0) + 0.12 * max(n.z, 0.0); o = vec4(c.rgb * l * c.a, c.a); })";
+static const char *FS = R"(in vec3 v_n; in vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_c; uniform int u_solid; layout(location=0) out vec4 o; void main() { vec4 c = texture(u_tex, v_uv) * u_c; if (u_solid != 0) c.a = 1.0; vec3 n = normalize(v_n); float l = 0.62 + 0.38 * max(dot(n, normalize(vec3(0.3, 0.9, 0.35))), 0.0) + 0.12 * max(n.z, 0.0); o = vec4(min(pow(c.rgb, vec3(0.8)) * l * 1.35, vec3(1.0)) * c.a, c.a); })";
 static GLuint program() { static GLuint p = 0; if (!p) p = makeProgram(VS, FS); return p; }
 static GLuint plain() { static GLuint t = 0; if (!t) { uint32_t w = ~0u; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &w); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); } return t; }
 static GLuint picture(const cgltf_texture *t) {
-    const cgltf_image *im = t ? t->basisu_image ? t->basisu_image : t->image : nullptr; if (!im || !im->buffer_view) return 0;
-    const uint8_t *d = (const uint8_t *)im->buffer_view->buffer->data + im->buffer_view->offset; uint32_t n = (uint32_t)im->buffer_view->size; static bool once = (basist::basisu_transcoder_init(), true); (void)once;
-    basist::ktx2_transcoder k; if (!k.init(d, n) || !k.start_transcoding()) return 0;
-    uint32_t level = 0, w = k.get_width(), h = k.get_height(); while (level + 1 < k.get_levels() && std::max(w, h) >> level > 2048) level++;
-    w = std::max(1u, w >> level); h = std::max(1u, h >> level); if (std::max(w, h) > 4096) return 0; std::vector<uint32_t> px((size_t)w * h); if (!k.transcode_image_level(level, 0, 0, px.data(), (uint32_t)px.size(), basist::transcoder_texture_format::cTFRGBA32)) return 0;
-    GLuint g; glGenTextures(1, &g); glBindTexture(GL_TEXTURE_2D, g); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data()); glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); return g; }
+    const cgltf_image *im = t ? t->image : nullptr; if (!im || !im->buffer_view) return 0; int w, h, n; uint8_t *px = stbi_load_from_memory((const uint8_t *)im->buffer_view->buffer->data + im->buffer_view->offset, (int)im->buffer_view->size, &w, &h, &n, 4); if (!px) return 0;
+    GLuint g; glGenTextures(1, &g); glBindTexture(GL_TEXTURE_2D, g); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px); stbi_image_free(px); glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); return g; }
 bool ControllerModel::load(const void *glb, size_t size) {
     cgltf_options o{}; cgltf_data *d = nullptr; if (cgltf_parse(&o, glb, size, &d) != cgltf_result_success) return false;
     if (cgltf_load_buffers(&o, d, nullptr) != cgltf_result_success || cgltf_validate(d) != cgltf_result_success) { cgltf_free(d); return false; }
@@ -30,8 +30,14 @@ bool ControllerModel::load(const void *glb, size_t size) {
             Piece g; if (r.material) { auto &c = r.material->pbr_metallic_roughness; const cgltf_texture *t = c.base_color_texture.texture; if (r.material->has_pbr_metallic_roughness) for (int e = 0; e < 4; e++) { float f = c.base_color_factor[e]; g.colour[e] = e < 3 ? std::pow(std::max(f, 0.f), 1 / 2.2f) : f; } g.blend = r.material->alpha_mode == cgltf_alpha_mode_blend; if (t) { for (auto &s : seen) if (s.first == t) g.tex = s.second; if (!g.tex) { g.tex = picture(t); seen.push_back({t, g.tex}); } } }
             g.count = (int)ix.size(); glGenVertexArrays(1, &g.vao); glBindVertexArray(g.vao); glGenBuffers(1, &g.vbo); glBindBuffer(GL_ARRAY_BUFFER, g.vbo); glBufferData(GL_ARRAY_BUFFER, v.size() * 4, v.data(), GL_STATIC_DRAW); glGenBuffers(1, &g.ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, ix.size() * 4, ix.data(), GL_STATIC_DRAW);
             for (int e = 0; e < 3; e++) { glEnableVertexAttribArray(e); glVertexAttribPointer(e, e < 2 ? 3 : 2, GL_FLOAT, GL_FALSE, 32, (void *)(size_t)(e * 12)); } glBindVertexArray(0); made.push_back(g); } }
+    /* A button is where its own piece of the model is. */
+    static const char *const spot[SPOTS][2] = {{"a_button", "x_button"}, {"b_button", "y_button"}, {"thumbstick", ""}, {"trigger", ""}, {"squeeze", ""}, {"menu_button", "menu"}};
+    for (int k = 0; k < SPOTS; k++) for (size_t i = 0; i < d->nodes_count; i++) for (auto n : spot[k]) if (d->nodes[i].name && *n && !strcmp(d->nodes[i].name, n)) { float w[16]; cgltf_node_transform_world(&d->nodes[i], w); V3 lo{9, 9, 9}, hi{-9, -9, -9}; const cgltf_mesh *me = d->nodes[i].mesh; if (!me) continue;
+        for (size_t p = 0; p < me->primitives_count; p++) for (size_t a = 0; a < me->primitives[p].attributes_count; a++) if (me->primitives[p].attributes[a].type == cgltf_attribute_type_position) { auto *P = me->primitives[p].attributes[a].data; for (size_t v = 0; v < P->count; v++) { float q[3]; cgltf_accessor_read_float(P, v, q, 3); V3 at{w[0] * q[0] + w[4] * q[1] + w[8] * q[2] + w[12], w[1] * q[0] + w[5] * q[1] + w[9] * q[2] + w[13], w[2] * q[0] + w[6] * q[1] + w[10] * q[2] + w[14]}; lo = {std::min(lo.x, at.x), std::min(lo.y, at.y), std::min(lo.z, at.z)}; hi = {std::max(hi.x, at.x), std::max(hi.y, at.y), std::max(hi.z, at.z)}; } }
+        button[k] = (lo + hi) * 0.5f; known[k] = true; }
+    if (!known[MENU] && known[STICK]) { button[MENU] = {button[STICK].x > 0 ? 0.0116f : -0.0116f, 0.0094f, -0.0165f}; known[MENU] = true; }      /* painted on, not a piece of its own: Menu on the left, Meta on the right */
     cgltf_free(d); if (made.empty()) return false; pieces = made; return true; }
 void ControllerModel::draw(const Lit &at) const {
     GLuint p = program(); glUseProgram(p); glUniformMatrix4fv(uloc(p, "u_vp"), 1, GL_FALSE, at.viewProj.m); glUniformMatrix4fv(uloc(p, "u_m"), 1, GL_FALSE, at.model.m); glUniform1i(uloc(p, "u_tex"), 0); glActiveTexture(GL_TEXTURE0); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    for (int pass = 0; pass < 2; pass++) for (auto &g : pieces) if (g.blend == (pass == 1)) { glBindTexture(GL_TEXTURE_2D, g.tex ? g.tex : plain()); glUniform4fv(uloc(p, "u_c"), 1, g.colour); glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
+    for (int pass = 0; pass < 2; pass++) for (auto &g : pieces) if (g.blend == (pass == 1)) { glBindTexture(GL_TEXTURE_2D, g.tex ? g.tex : plain()); glUniform4fv(uloc(p, "u_c"), 1, g.colour); glUniform1i(uloc(p, "u_solid"), g.blend ? 0 : 1); glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
     glBindVertexArray(0); glDisable(GL_BLEND); }

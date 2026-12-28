@@ -62,9 +62,9 @@ extern void s12c_800D497C(int, int), FogSortChanl_800D4E98(DG_CHANL *, int), Fog
 static void Fog(void) { s12c_800D497C(4, 22); DG_SetChanlSystemUnits(DG_BOUND_CHANL, FogBoundChanl_800D5500); DG_SetChanlSystemUnits(DG_TRANS_CHANL, FogTransChanl_800D63B0); DG_SetChanlSystemUnits(DG_SHADE_CHANL, FogShadeChanl_800D6A04); DG_SetChanlSystemUnits(DG_SORT_CHANL, FogSortChanl_800D4E98); }
 int VrTestPlayer(void) { return GM_PlayerBody == &body; }
 /* Second test: the game's real Snake, weapon and collision code in a made-up room, with a made-up body and motions. */
-int vr_test_mode, vr_test_weapon = WP_Socom;
+int vr_test_old; int vr_test_mode, vr_test_weapon = WP_Socom;
 extern void GM_SetMap(int, int), GCL_SetCommandLine(char *), HZD_StartDaemon(void); extern void *NewSnake(int, int, int, char **); extern int HZD_LoadInitHzd(void *, int);
-static struct { HZD_DEF def; HZD_GRP grp; HZD_SEG wall[14]; HZD_FLR floor; u_char flags[32]; } hazard;
+static struct { HZD_DEF def; HZD_GRP grp; HZD_SEG wall[14]; HZD_FLR floor[36]; u_char flags[32]; } hazard;
 static struct { DG_OAR oar; MOTION_ARCHIVE data[64]; MOTION_TABLE table[400 * 18]; } motions;
 static void Cache(const char *name, int kind, void *p) { if (GV_SetCache(GV_CacheID(GV_StrCode(name), kind), p)) printf("[test] cache %s failed\n", name); }
 static void Wall(int i, int x0, int z0, int x1, int z1, int h) { HZD_VEC a = {.x = x0, .z = z0, .y = 0, .h = h}, b = {.x = x1, .z = z1, .y = 0, .h = h}; int swap = x0 > x1; hazard.wall[i].p1 = swap ? b : a; hazard.wall[i].p2 = swap ? a : b; }
@@ -76,11 +76,19 @@ static void SnakeScene(void) {
         DG_DEF *d = Begin(1); Box(d, d->models, -4000, 0, -4000, 4000, 3000, 4000, 101, 1); d->models[0].parent = -1; DG_LoadInitKmd(d, 0); Cache("vrtest", 'k', d);
         /* one flat floor, four outer walls and a crate */
         hazard.def = (HZD_DEF){.version = 2, .min_x = -4000, .min_y = -4000, .max_x = 4000, .max_y = 4000, .n_groups = 1, .groups = OFF(&hazard.grp), .zones = OFF(&hazard.def), .routes = OFF(&hazard.def)};
-        hazard.grp = (HZD_GRP){.n_walls = 14, .n_floors = 1, .walls = OFF(hazard.wall), .floors = OFF(&hazard.floor), .triggers = OFF(&hazard.grp), .wallsFlags = OFF(hazard.flags)};
+        hazard.grp = (HZD_GRP){.n_walls = 14, .n_floors = 1, .walls = OFF(hazard.wall), .floors = OFF(hazard.floor), .triggers = OFF(&hazard.grp), .wallsFlags = OFF(hazard.flags)};
         Wall(0, -4000, -4000, 4000, -4000, 3000); Wall(1, 4000, -4000, 4000, 4000, 3000); Wall(2, 4000, 4000, -4000, 4000, 3000); Wall(3, -4000, 4000, -4000, -4000, 3000);
         Wall(4, 1000, 1500, 1000, 2300, 800); Wall(5, 1000, 2300, 1800, 2300, 800); Wall(6, 1800, 2300, 1800, 1500, 800); Wall(7, 1800, 1500, 1000, 1500, 800);
         Wall(8, -4000, 2600, -2200, 3600, 2000); Wall(9, -4000, 3900, -2200, 3600, 2000); Wall(10, -3000, -1000, -1500, -2600, 2000); Wall(11, -3000, -1000, -1200, -1500, 2000); Wall(12, 2600, -1000, 2600, -4000, 2000); Wall(13, 3300, -1000, 3300, -4000, 2000);      /* sharp corners and a narrow gap */
-        hazard.floor = (HZD_FLR){.b1 = {.x = -4000, .z = -4000, .y = 0, .h = 3}, .b2 = {.x = 4000, .z = 4000, .y = 0, .h = 0}, .p1 = {.x = -4000, .z = -4000}, .p2 = {.x = 4000, .z = -4000}, .p3 = {.x = 4000, .z = 4000}, .p4 = {.x = -4000, .z = 4000}};
+        hazard.floor[0] = (HZD_FLR){.b1 = {.x = -4000, .z = -4000, .y = 0, .h = 3}, .b2 = {.x = 4000, .z = 4000, .y = 0, .h = 0}, .p1 = {.x = -4000, .z = -4000}, .p2 = {.x = 4000, .z = -4000}, .p3 = {.x = 4000, .z = 4000}, .p4 = {.x = -4000, .z = 4000}};
+        if (vr_test_mode == 8) {      /* like a real area: many floor pieces, not at height 0, some of them slopes, walls sorted flat first */
+            hazard.grp.n_floors = 36; hazard.grp.n_flat_walls = 10; for (int i = 0; i < 14; i++) hazard.wall[i].p1.y = hazard.wall[i].p2.y = -3000;
+            for (int i = 0; i < 36; i++) { int x = -4000 + i % 6 * 1334, z = -4000 + i / 6 * 1334, x2 = i % 6 == 5 ? 4000 : x + 1334, z2 = i / 6 == 5 ? 4000 : z + 1334, slope = i % 7 == 3, y = -3000; HZD_FLR *f = &hazard.floor[i];
+                *f = (HZD_FLR){.b1 = {.x = x, .z = z, .y = y, .h = i % 3 ? 3 : 2}, .b2 = {.x = x2, .z = z2, .y = y + (slope ? 200 : 0), .h = 0}, .p1 = {.x = x, .z = z, .y = y}, .p2 = {.x = x2, .z = z, .y = y}, .p3 = {.x = x2, .z = z2, .y = y + (slope ? 200 : 0)}, .p4 = {.x = x, .z = z2, .y = y + (slope ? 200 : 0)}};
+                if (slope) { f->b1.h = 1; f->p1.h = 0; f->p2.h = -38; f->p3.h = 253; } } }
+        if (vr_test_mode == 9) { hazard.grp.n_walls = 14; hazard.grp.n_flat_walls = 0; for (int i = 4; i < 14; i++) hazard.wall[i] = (HZD_SEG){0};
+            Wall(4, -1300, 700, -20, 702, 1500); Wall(5, -20, 702, -20, 2000, 1500); Wall(6, 15, 706, 1300, 690, 1500); Wall(7, 15, 706, 15, 2000, 1500); Wall(8, 1300, 690, 1300, 2000, 1500); Wall(9, -1300, 700, -1300, 2000, 1500); Wall(10, -1300, 2000, -20, 2000, 1500); Wall(11, 15, 2000, 1300, 2000, 1500); Wall(12, 1340, 640, 2600, 980, 1500); Wall(13, 1340, 640, 1500, 2000, 1500);
+            hazard.floor[0] = (HZD_FLR){.b1 = {.x = -3900, .z = -1300, .y = 0, .h = 3}, .b2 = {.x = 3900, .z = 3900, .y = 0}, .p1 = {.x = -3900, .z = -1300}, .p2 = {.x = 3900, .z = -1300}, .p3 = {.x = 3900, .z = 3900}, .p4 = {.x = -3900, .z = 3900}}; }
         HZD_LoadInitHzd(&hazard, 0); Cache("vrtest", 'h', &hazard); GM_SetMap(1, GV_StrCode("vrtest")); GM_AddMap(1); GM_UpdateMap();
         /* a 16-joint body and one motion used for everything: stand still for 30 ticks */
         static const signed char parent[16] = {0, 0, 1, 2, 3, 1, 5, 1, 7, 8, 0, 10, 11, 0, 13, 14};
@@ -94,13 +102,13 @@ static void SnakeScene(void) {
         motions.data[0] = 850; motions.data[1] = motions.data[2] = 0;                       /* height, no travel */
         { u_short *w = &motions.data[8]; int bit = 12; w[0] = 0x111; for (int i = 0; i < 14; i++, bit += 11) w[bit / 16] |= 15 << (bit % 16), w[bit / 16 + 1] |= (15 << (bit % 16)) >> 16; }
         for (int m = 0; m < 400; m++) { u_short *t = &motions.table[m * 18]; t[0] = 30; t[1] = 0; for (int j = 0; j < 16; j++) t[2 + j] = 8; }
-        motions.data[40] = 850; motions.data[41] = 0x0800; motions.data[42] = 0; { u_char *b = (u_char *)&motions.data[42]; for (int i = 0; i < 32; i++) b[i] = 100; }      /* running: 100 mm forward a tick */
+        motions.data[40] = 850; motions.data[41] = 0x0800; motions.data[42] = 0; { u_char *b = (u_char *)&motions.data[42]; for (int i = 0; i < 32; i++) b[i] = vr_test_mode == 8 ? 127 : 100; }      /* running: this many mm forward a tick */
         motions.table[8 * 18 + 1] = motions.table[10 * 18 + 1] = motions.table[36 * 18 + 1] = 40;
         Cache("snake", 'o', &motions.oar);
         GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; for (int i = 1; i < 10; i++) { GM_Weapons[i] = 40; GM_WeaponsMax[i] = 50; } GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
         for (int i = 0; i < 6; i++) { d = Begin(1); Box(d, d->models, -400, 0, -400, 400, 800, 400, 102, 0); DG_OBJS *o = Add(d, 1); o->world.t[0] = i * 1400 - 3400; o->world.t[2] = 700 + (i & 1) * 1200; }    /* crates all the way round, also far outside the PS1 view */
         if (vr_test_mode == 5) for (int i = 0; i < 60; i++) { d = Begin(18); for (int k = 0; k < 18; k++) { Box(d, &d->models[k], -60 + k * 130 - 1100, 0, -60, 60 + k * 130 - 1100, 120, 60, 102, 0); d->models[k].parent = k ? 0 : -1; } DG_OBJS *o = Add(d, 1); o->world.t[0] = i % 8 * 900 - 3400; o->world.t[1] = 2100 + i / 8 * 90; o->world.t[2] = i / 8 * 900 - 3400; }
-        void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = 0; }
+        void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = vr_test_mode == 8 ? -2150 : 0; }
     Overlay(); Radar();
     GV_PauseLevel = 0; GM_GameStatus &= ~(STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE); GM_PlayerStatus &= ~PLAYER_PAD_OFF;
     CONTROL *c = GM_PlayerControl; if (!c) return;
@@ -109,7 +117,9 @@ static void SnakeScene(void) {
     if (vr_test_mode == 6 && tick == 130) { GV_SetNamedActor(GV_NewActor(GV_ACTOR_USER, sizeof(GV_ACT)), Broken, NULL, "broken.c"); GV_SetNamedActor(GV_NewActor(GV_ACTOR_USER, sizeof(GV_ACT)), Shaky, NULL, "shaky.c"); puts("[test] two broken objects"); }
     if (vr_test_mode == 7) { if (tick >= 140 && tick < 200) { GM_GameStatus |= STATE_CUT_IN; GM_PlayerStatus |= PLAYER_NOT_SIGHT; } if (tick == 200) { GM_GameStatus &= ~STATE_CUT_IN; GM_PlayerStatus &= ~PLAYER_NOT_SIGHT; } }
     if (vr_test_mode == 4 && (tick == 200 || tick == 300)) { c->mov.vx = tick == 200 ? 9000 : -7000; c->mov.vy = 5000; puts("[launch] thrown out on purpose"); }
-    { static int px, pz, on, far_; int d = abs(c->mov.vx - px) + abs(c->mov.vz - pz); if (on && d > 400) printf("[launch] t%d %d mm: %d %d -> %d %d\n", tick, d, px, pz, c->mov.vx, c->mov.vz); if ((abs(c->mov.vx) > 4000 || abs(c->mov.vz) > 4000) && !far_) { far_ = 1; printf("[launch] OUTSIDE at t%d: %d %d %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz); } on = 1; px = c->mov.vx; pz = c->mov.vz; }
+    { static int py, high; if (vr_test_mode == 8 && tick > 80 && (c->mov.vy > -1500 || c->mov.vy < -3000 || abs(c->mov.vy - py) > 400) && high++ < 12) printf("[launch] height t%d: %d -> %d at %d %d, floor %d grounded %d step %d %d %d\n", tick, py, c->mov.vy, c->mov.vx, c->mov.vz, c->levels[0], c->grounded, c->step.vx, c->step.vy, c->step.vz); py = c->mov.vy; }
+    { static int px, pz, on, far_; int d = abs(c->mov.vx - px) + abs(c->mov.vz - pz); { static int worst, off; if (on && d > worst) { worst = d; if (d > 230) printf("[launch] biggest jump %d mm at t%d: %d %d -> %d %d\n", d, tick, px, pz, c->mov.vx, c->mov.vz); } int lv = c->mov.vz < -1310; if (vr_test_mode == 9 && lv && !off) { off = 1; printf("[launch] OFF THE DOCK at t%d: %d %d\n", tick, c->mov.vx, c->mov.vz); } int in = vr_test_mode == 9 && c->mov.vz > 760 && c->mov.vz < 1950 && c->mov.vx > -1250 && c->mov.vx < 1250; static int was; if (in && !was) { was = 1; printf("[launch] INSIDE A CRATE at t%d: %d %d\n", tick, c->mov.vx, c->mov.vz); } }
+      if (on && d > 400) printf("[launch] t%d %d mm: %d %d -> %d %d\n", tick, d, px, pz, c->mov.vx, c->mov.vz); if ((abs(c->mov.vx) > 4000 || abs(c->mov.vz) > 4000) && !far_) { far_ = 1; printf("[launch] OUTSIDE at t%d: %d %d %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz); } on = 1; px = c->mov.vx; pz = c->mov.vz; }
     static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
     if (now != seen || action != act || mag != GM_Magazine || st != GM_PlayerStance || abs(c->mov.vx - lx) + abs(c->mov.vz - lz) > 150 || tick % 60 == 0) {
         printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d ammo %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action, GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0); act = action; lx = c->mov.vx; lz = c->mov.vz; }

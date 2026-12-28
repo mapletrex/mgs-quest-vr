@@ -447,6 +447,7 @@ static void Situation(void) {
     if (GM_Weapon >= 0 && GM_Weapons[GM_Weapon] <= 0) ask |= ASK_EMPTY;
     if (GM_Weapon == WP_C4 && bakudan_count_8009F42C > 0) ask |= ASK_DETONATE;
     if (GM_Vitality * 4 < GM_VitalityMax && GM_Items[IT_Ration] > 0) ask |= ASK_HEAL;
+    { static int alone; if (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE && !input.second_port) { if (++alone > 1800 && alone % 2700 < 330) ask |= ASK_PORT; } else alone = 0; }      /* he reads what comes in on port 1 */
     if (GM_O2 < 700 && GM_Items[IT_GasMask] > 0 && GM_Item != IT_GasMask) ask |= ASK_GAS;
     scene.ask = ask | touched; touched = 0; }
 void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_open = on; __real_MgsVideoCodec(on); }
@@ -491,6 +492,7 @@ void __wrap_GV_UpdatePadSystem(void) {
     scene.granted[0] = scene.granted[1] = 0; host_vr_input(&input);
     VrTest();
     __real_GV_UpdatePadSystem(); GearTick(&input, Active());
+    { const char *n = GM_GetArea(0); if (n && !strncmp(n, "change", 6) && GV_Time % 45 == 44) for (int i = 0; i < 4; i += 2) GV_PadData[i].press |= PAD_START, GV_PadData[i].status |= PAD_START; }      /* the second disc puts itself in; nobody has to find out which button says so */
     if (Active() && scene.ride && GM_PlayerControl && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO))) {
         static unsigned before; static int turn, sent; unsigned b = input.buttons; int dir = scene.ride == RIDE_FIGHT ? input.push : -1, h = 0;
         if (scene.ride == RIDE_FIGHT && input.strike) b |= PAD_CIRCLE;
@@ -522,10 +524,11 @@ void __wrap_GV_UpdatePadSystem(void) {
         int port = input.second_port && (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) ? 1 : 0;
         for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = (i & 1) == port; p->status = on ? b : 0; p->press = on ? b & ~before : 0; p->release = on ? before & ~b : 0; p->quick = 0; p->dir = on ? dir : -1; }
         before = b; }
+    else if (input.second_port && GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) for (int i = 0; i < 4; i += 2) { GV_PAD p = GV_PadData[i]; GV_PadData[i] = GV_PadData[i + 1]; GV_PadData[i + 1] = p; }      /* the same on the big screen */
     /* The Socom, PSG1 and Stinger fire when the button is let go. Lowering them must not.
      * On the big screen the button state arrives a frame or two after the app decides it, so the permission waits for the release. */
     static int may_fire; if (input.fire) may_fire = 5; else if (may_fire) may_fire--;
-    if (input.enabled && (GM_Weapon == WP_Socom || GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GV_PadData[0].release | GV_PadData[2].release) & PAD_SQUARE) {
+    if (input.enabled && (GM_Weapon == WP_Socom || GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GV_PadData[0].release | GV_PadData[1].release | GV_PadData[2].release | GV_PadData[3].release) & PAD_SQUARE) {
         if (may_fire) may_fire = 0; else for (int i = 0; i < 4; i++) GV_PadData[i].release &= ~PAD_SQUARE; }
     /* The throwing animation holds on to the grenade for 7 ticks. In your own hand that feels like a delay, so skip to the release. */
     if (Active() && Sna() && Sna()->field_90C_pWeaponFn == (void *)sna_anim_grenade_80058470 && Sna()->field_924 == 2 && Sna()->m_ctrl.info2.frame < 6) Sna()->m_ctrl.info2.frame = 6;
@@ -534,7 +537,7 @@ void __wrap_GV_UpdatePadSystem(void) {
 #endif
 #ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
     if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
-    if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (scene.scope && d < 6000 / 8 * (6000 / 8)) continue; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
+    if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400 || o->name == 0x95f2) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (scene.scope && d < 6000 / 8 * (6000 / 8)) continue; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
     if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
     if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
 #endif

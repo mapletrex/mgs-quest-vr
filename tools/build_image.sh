@@ -32,6 +32,9 @@ one() { kind=$1 f=$2; b=$(echo "$kind/${f#/}" | sed "s#$W/##; s#${R#/}/##; s#${R
         */libdg/shade.c|*/takabe/libdg2.c) sed -i -E 's/!\( ?packs->tag & 0xFFFF ?\) && !\( ?\*[a-z_]+ & [a-z0-9]+ ?\)/0/; s/if ?\( ?packs->tag & 0xFFFF ?\)/if (1)/' "$src"; ! grep -q 'packs->tag & 0xFFFF' "$src" || exit 1;;
         */menu/datasave.c) sed -i 's/pUnk->field_4 = dword_8009EBBC\[idx2\];/pUnk->field_4 = idx2 < 0 ? save_prompt_msg_en_8009EBB4[1] : dword_8009EBBC[idx2];/' "$src"; grep -q 'idx2 < 0 ? save' "$src" || exit 1;;      # what sat before that table on the PS1
         */enemy/enemy.c) [ -z "${VR_BLIND:-}" ] || sed -i 's/if ( !( work->control.map->index & GM_PlayerMap )/if ( 1 || !( work->control.map->index \& GM_PlayerMap )/' "$src";;      # test builds: guards who look the other way
+        # a saved game from the other disc, or a new one while disc 2 is in: the right disc goes in by itself
+        */onoda/abst/ab_ch.c|*/onoda/open/open.c) w=1; case $f in */ab_ch.c) w='work->disc_no';; esac
+          W_=$w perl -0pi -e 's/(case 2:\s*\n)(\s*param\[ ?0 ?\] = 0;\s*\n\s*CdControlB\( ?CdlNop)/$1 VrDiscOpen();\n$2/; s/(case 3:\s*\n)(\s*param\[ ?0 ?\] = 0;\s*\n\s*CdControlB\( ?CdlNop)/$1 VrDiscClose($ENV{W_});\n$2/; s/!= 0 && \( ?press & PAD_START ?\)/!= 0/; s/^/void VrDiscOpen(void); void VrDiscClose(int);\n/' "$src"; [ "$(grep -c 'VrDisc' "$src")" = 3 ] || exit 1;;
         */libgv/actor.c) sed -i 's/^\( *\)act( this );/\1{ extern void VrShield( void ( * )( GV_ACT * ), GV_ACT * ); VrShield( act, this ); }/' "$src"; grep -q VrShield "$src" || exit 1;;
         */zako14/override.c) sed -i 's/^static void s14e_/void s14e_/' "$src";; esac;;
     psyz) D="-Urandom -I$R/vendor/psyz/decomp/include";;

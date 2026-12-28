@@ -11,7 +11,7 @@ enum {                                                   /* VrScene.flags */
     VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride */
 enum { RIDE_NONE, RIDE_ROPE, RIDE_JEEP, RIDE_FIGHT, RIDE_TABLE };         /* VrScene.ride: down the tower on a rope, at the gun of the jeep, the last fight, strapped to the table. He has other controls there. */
 enum { SCOPE_NONE, SCOPE_RIFLE, SCOPE_LAUNCHER };                             /* VrScene.scope: aiming with the sniper rifle or the Stinger, from his own eyes */
-enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024, ASK_TOUCH_LEFT = 2048, ASK_TOUCH_RIGHT = 4096 };   /* VrScene.ask: what can be done right now */
+enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024, ASK_TOUCH_LEFT = 2048, ASK_TOUCH_RIGHT = 4096, ASK_PORT = 8192 };   /* VrScene.ask: what can be done right now */
 enum { PART_PLAYER = 1, PART_RIGHT_HAND = 2, PART_OTHER_HELD = 4, PART_BOTH_FACES = 8, PART_PROP = 16 };   /* VrPart.flags */
 /* Things the app places itself, drawn with the game's own models. Slots: where they are used; models: what they show. */
 enum { PROP_MAG_HAND, PROP_MAG_GUN, PROP_MAG_POUCH, PROP_MAG_FALL, PROP_HIP, PROP_BACK, PROP_BELT, PROP_ITEM, PROP_HELD, PROPS };

@@ -5,9 +5,9 @@ head and hand tracking, no emulator. The game's own code runs as arm64; this rep
 drawing, sound output and disc access.
 
 **State:** up to version 0.6 the player was thrown into the air as soon as the first level began. The cause was found with a real disc:
-the game reads past the ends of its tables, and the arm64 build had put them in another order (`tools/check_layout.py`). Version 0.7 has
-been played by a scripted player on the real first level, up the lift, through the cutscenes and onto the heliport, and every level has
-been started. It has not been confirmed on a headset yet.
+the game reads past the ends of its tables, and the arm64 build had put them in another order (`tools/check_layout.py`). Version 0.7 was
+played by a scripted player on the real first level. For 0.8 that player started 130 points of the story, from the dock to the credits, with the
+story set as it is at that point, and walked, fought and used the gear there. It has not been confirmed on a headset yet.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -26,11 +26,15 @@ longer steer. Its walls, guards' hearing and running speed still count.
 | Grips | Grab a guard who is within reach; squeeze again to choke |
 | Menu | Tap: pause. Hold: options |
 
+- **Reload by hand:** grab the magazine under the gun, pull it out, take a new one from your hip, push it in. Or press A when it is empty, or switch it to automatic.
+- **Gear on your body:** pistol at the hip, long gun over the shoulder, grenades and mines on the chest strap, items on the other side; bring a ration to your mouth, goggles to your eyes, a box over your head. Everything is the game's own model.
+- **Scopes:** hold the PSG1's scope to your eye, other hand on the barrel. The Stinger's marks lie on what you really see.
+- **Rappel, jeep, torture and the last fight** are first person too, with controls of their own. Lift buttons are pressed with a finger.
 - **By hand:** crouch, lie down, lean and step for real; punch; rap on walls; swing to throw. The FAMAS steadies with your second hand.
 - **Your arms are the game's own model**, read from your disc, with each palm on the middle of yours and the elbows worked out from there. The body is under you too (optional).
 - **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
 - **Radar** on the back of the forearm; its map lines up with the world.
-- **Big screen** for movies, cutscenes, Codec, scopes (aim with your hand), and the scenes with controls of their own (rappel, jeep, torture, last fight).
+- **Big screen** for movies, cutscenes, Codec, the Nikita's missile, binoculars and camera (they follow your head).
 - **Controllers** on the menu screens look like yours, with the name of every button on it.
 - **Walking: Original** in the options lets the old game move him instead. **Problem report** shows what went wrong lately.
 - **Unstick me** in the options goes back to where you stood a few seconds ago.
@@ -41,9 +45,9 @@ Discs: put `Disc 1 .bin` and `Disc 2 .bin` (SLPM-86247 and SLPM-86248), unpacked
 ## Where things are
 | Path | What |
 |---|---|
-| `port/quest/image/` | Runs inside the game: start-up, system calls, scene capture and VR hooks (`vr.c`) |
+| `port/quest/image/` | Runs inside the game: start-up, system calls, scene capture and VR hooks (`vr.c`), gear (`gear.c`, `props.c`), lift buttons (`panel.c`), sky (`sky.c`) |
 | `port/quest/host/` | Loads the game part anywhere below 4 GB; test runner |
-| `port/quest/vr/` | Drawing (`world`, `gpu2d`, `view`), movement and controls (`rig`), arms and body (`body`), button hints (`guide`), options, disc finder |
+| `port/quest/vr/` | Drawing (`world`, `gpu2d`, `view`), movement and controls (`rig`), magazines and holsters (`hands`), arms and body (`body`), button hints (`guide`), options, disc finder |
 | `port/quest/app/` | The Android/OpenXR app |
 | `port/quest/test/` | Made-up levels, scripted player, pretend headset, unit checks |
 | `app/`, `port/host`, `port/runtime`, `tools/build_game.sh` | Earlier experiments: hand-tracking test and first arm64 build |

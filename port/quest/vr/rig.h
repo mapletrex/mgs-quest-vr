@@ -23,16 +23,16 @@ public:
     void input(VrInput &out);                                  /* game thread, start of each game tick */
     void pad(HostPad &out);                                    /* game thread: the plain gamepad used on the big screen */
     void scene(const VrScene &s, double now);                  /* game thread, end of each game tick */
-    void recenter(); void unstick() { std::lock_guard<std::mutex> g(lock); rescue = 2; }
+    void recenter(); void comeBack() { std::lock_guard<std::mutex> g(lock); back = true; } void unstick() { std::lock_guard<std::mutex> g(lock); rescue = 2; }
     float takePulse(bool &both);                               /* haptic kick, 0..1: weapon hand, or both when hurt */
     int main() const { return settings.leftHanded ? 0 : 1; }
     VrScene last{};                                            /* newest scene header; arrays are not valid here */
 private:
-    std::mutex lock; Tracked t; bool have = false, fp = false, wantAlign = true, start = false;
+    std::mutex lock; Tracked t; bool have = false, fp = false, wantAlign = true, start = false, back = false, fromScope = false;
     /* Where you are = where Snake is + what you asked for and he has not done yet + a small correction that fades out. */
     V3 snake, anchor, asked, predicted, askedAtTick, predictedAtTick, roomAtTick, err; double tickAt = 0, sampled = 0; float open[2][2] = {{1, 1}, {1, 1}};      /* open: share of movement getting through, per axis and direction */
     V3 travel; float speedNow = 0, yaw = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0, motion = 0, turnLatch = 0, stanceLatch = 0; int virtualStance = 0;
-    double upperSince[2] = {-1, -1}, openedAt = 0; bool window[2] = {false, false}, held[2] = {false, false}, swallow[2] = {false, false}, clickWas = false, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
+    double quickUntil[2] = {-1, -1}, upperSince[2] = {-1, -1}, openedAt = 0; bool window[2] = {false, false}, held[2] = {false, false}, swallow[2] = {false, false}, clickWas = false, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
     struct Fist { float peak = 0; V3 dir; double at = 0, rest = 0; } fist[2]; int strike = 0; V3 strikeAt, strikeDir;
     int readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, wasPulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0;
     int rescue = 0, rise = 0; float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;

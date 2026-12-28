@@ -4,7 +4,7 @@
 #include "text.h"
 #include <functional>
 #include <string>
-struct Settings : RigSettings { bool vignette = true, prompts = true, showBody = true; int labels = 2, lesson = 0; };
+struct Settings : RigSettings { bool vignette = false, prompts = true, showBody = true; int labels = 2, lesson = 0, revision = 7; };
 bool loadSettings(Settings &s, const std::string &file); void saveSettings(const Settings &s, const std::string &file);
 class Menu {
 public:

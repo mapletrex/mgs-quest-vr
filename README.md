@@ -4,8 +4,10 @@ A native, standalone Quest 3 VR version of *Metal Gear Solid: Integral* for peop
 head and hand tracking, no emulator. The game's own code runs as arm64; this repository replaces its camera, controls,
 drawing, sound output and disc access.
 
-**State:** versions 0.2 to 0.5 started on a real Quest 3 with a real disc; in 0.3 to 0.5 the player could be thrown out of the first
-level. Version 0.6 replaces the walking code; so far it has been tested with a pretend headset and made-up levels only.
+**State:** up to version 0.6 the player was thrown into the air as soon as the first level began. The cause was found with a real disc:
+the game reads past the ends of its tables, and the arm64 build had put them in another order (`tools/check_layout.py`). Version 0.7 has
+been played by a scripted player on the real first level, up the lift, through the cutscenes and onto the heliport, and every level has
+been started. It has not been confirmed on a headset yet.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -28,7 +30,7 @@ longer steer. Its walls, guards' hearing and running speed still count.
 - **Your arms are the game's own model**, read from your disc, with each palm on the middle of yours and the elbows worked out from there. The body is under you too (optional).
 - **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
 - **Radar** on the back of the forearm; its map lines up with the world.
-- **Big screen** for movies, cutscenes, Codec, scopes, and the scenes with controls of their own (rappel, jeep, torture, last fight).
+- **Big screen** for movies, cutscenes, Codec, scopes (aim with your hand), and the scenes with controls of their own (rappel, jeep, torture, last fight).
 - **Controllers** on the menu screens look like yours, with the name of every button on it.
 - **Walking: Original** in the options lets the old game move him instead. **Problem report** shows what went wrong lately.
 - **Unstick me** in the options goes back to where you stood a few seconds ago.
@@ -62,6 +64,8 @@ through a pixel-exact PS1 video chip replacement and becomes the status display 
 ## Tests
 - `VR_TEST_SCENE=1 tools/build_image.sh ...` adds levels with no game data that run the real Snake, weapon and collision code.
 - `port/quest/test/script.cpp` plays them (walk, shoot, crouch, throw...); `replay.cpp` draws the result to pictures.
+- `PLAY=tour TOUR=file.txt build/runner build/image/game.elf disc1.cue disc2.cue s00a FRAMES` walks a list of steps (`go x z`, `stance 2`, `weapon 0`,
+  `goal s01a`) through a real level with your own discs. `VR_TRACE=1` prints a line per tick, `VR_BOUNDS=1` names every read past the end of a table.
 - `tools/fake_headset.sh` builds the unmodified app against a pretend OpenXR headset.
 - `tools/run_unit_tests.py` runs Re:Integral's tests on arm64, with `GPU_ROOT` against this 2D renderer.
 - `port/quest/test/unit.cpp` checks movement, controls, arms, hints, options and the disc finder.

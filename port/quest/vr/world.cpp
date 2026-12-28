@@ -45,7 +45,7 @@ void main() { vec2 uv = v_uv; float edge = 1.0;
 static const char *VS_TINT = R"(void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); })";
 static const char *FS_TINT = R"(uniform vec4 u_c; layout(location=0) out vec4 o; void main() { o = u_c; })";
 static const char *VS_VIGNETTE = R"(uniform vec4 u_lens; out vec2 v_t; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); v_t = p * u_lens.xy + u_lens.zw; gl_Position = vec4(p, 0.0, 1.0); })";
-static const char *FS_VIGNETTE = R"(in vec2 v_t; uniform float u_a; layout(location=0) out vec4 o; void main() { o = vec4(0.0, 0.0, 0.0, smoothstep(0.55, 1.0, length(v_t)) * u_a); })";
+static const char *FS_VIGNETTE = R"(in vec2 v_t; uniform float u_a; layout(location=0) out vec4 o; void main() { o = vec4(0.0, 0.0, 0.0, smoothstep(0.65, 1.15, length(v_t)) * u_a); })";
 static const char *VS_ROOM = R"(uniform mat4 u_viewProj; out vec2 v_p; void main() { vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; v_p = q * 12.0; gl_Position = u_viewProj * vec4(q.x * 12.0, 0.0, q.y * 12.0, 1.0); })";
 static const char *FS_ROOM = R"(in vec2 v_p; layout(location=0) out vec4 o; void main() { vec2 g = abs(fract(v_p) - 0.5) / fwidth(v_p); float l = 1.0 - min(min(0.5 / fwidth(v_p.x) - g.x, 0.5 / fwidth(v_p.y) - g.y), 1.0), d = length(v_p); o = vec4(mix(vec3(0.008, 0.012, 0.012), vec3(0.03, 0.10, 0.08), clamp(l, 0.0, 1.0)) * clamp(1.0 - d / 11.0, 0.0, 1.0), 1.0); })";
 
@@ -126,7 +126,8 @@ void World::submit(const VrScene &s, Gpu2D &g, double now) {
         for (auto &v : k.v) f->verts.push_back({v.x, v.y, v.z, v.part, v.u, v.v, v.r, v.g, v.b, fl, (uint16_t)layer});
         auto &list = blend ? f->blended : k.flags & PART_BOTH_FACES ? f->opaqueTwoSided : f->opaque;
         for (uint32_t c : {0u, 1u, 2u, 1u, 3u, 2u}) list.push_back(at + c);
-        if (!blend && !part.flags) for (int c : {0, 1, 2, 1, 3, 2}) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; f->walls.push_back({(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}); } }
+        auto corner = [&](int c) { return V3{(float)k.v[c].x, (float)k.v[c].y, (float)k.v[c].z}; };      /* walls are big flat pieces; guards, chains and railings are not */
+        if (!blend && !part.flags && std::min(length(corner(1) - corner(0)), length(corner(2) - corner(0))) > 250) for (int c : {0, 1, 2, 1, 3, 2}) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; f->walls.push_back({(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}); } }
     for (auto &x : f->effects) f->effectLayer.push_back(x.textured ? layerFor(x.tpage, x.clut, x.code & 2, g) : 0);
     GLsync sy = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); glFlush();
     std::lock_guard<std::mutex> l(lock); if (fence) glDeleteSync(fence); fence = sy; pending = f; }

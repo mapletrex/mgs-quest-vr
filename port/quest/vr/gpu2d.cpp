@@ -114,10 +114,12 @@ void Gpu2D::draw(const uint8_t *p, unsigned size) {
     glEnable(GL_SCISSOR_TEST);
     if (toVram) { glBindFramebuffer(GL_FRAMEBUFFER, vramFbo); glViewport(0, 0, W, H); glDisable(GL_BLEND); glScissor(h.clip[0], h.clip[1], h.clip[2], h.clip[3]); run(prog, 0, 0, W, H); dirty(h.clip[0], h.clip[1], h.clip[2], h.clip[3]); }
     float base = h.offset[0] >= 320 ? 320 : 0;
+    bool bars = false;
     /* A flat, see-through sheet over the whole picture is a fade: in the headset it must cover everything you see. */
     if (h.vertices == 4 && (v[0].tpage & 0x8000) && v[0].a < 192) { int x0 = 9999, y0 = 9999, x1 = -9999, y1 = -9999; for (int i = 0; i < 4; i++) { x0 = std::min<int>(x0, v[i].x); x1 = std::max<int>(x1, v[i].x); y0 = std::min<int>(y0, v[i].y); y1 = std::max<int>(y1, v[i].y); }
-        if (x1 - x0 >= 300 && y1 - y0 >= 200) { fadeNow = (uint32_t)((v[0].tpage >> 5 & 3) + 1) << 24 | v[0].r << 16 | v[0].g << 8 | v[0].b; glDisable(GL_SCISSOR_TEST); return; } }
-    if (layer == 0 || layer == 5) { glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glViewport(0, 0, HUD_W, HUD_H); glScissor(std::max(0.f, h.clip[0] - base) * HUD_SCALE, h.clip[1] * HUD_SCALE, h.clip[2] * HUD_SCALE, h.clip[3] * HUD_SCALE);
+        if (x1 - x0 >= 300 && y1 - y0 >= 200) { fadeNow = (uint32_t)((v[0].tpage >> 5 & 3) + 1) << 24 | v[0].r << 16 | v[0].g << 8 | v[0].b; glDisable(GL_SCISSOR_TEST); return; }
+        if (x0 <= 0 && x1 >= 320 && y1 - y0 <= 60 && (y0 <= 0 || y1 >= 224) && layer == 0) bars = true; }        /* the black bars above and below a scene: they belong to the big screen */
+    if ((layer == 0 && !bars) || layer == 5) { glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glViewport(0, 0, HUD_W, HUD_H); glScissor(std::max(0.f, h.clip[0] - base) * HUD_SCALE, h.clip[1] * HUD_SCALE, h.clip[2] * HUD_SCALE, h.clip[3] * HUD_SCALE);
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); run(hudProg, base, 0, 320, 240); glDisable(GL_BLEND); hudDrawn = true; }
     glDisable(GL_SCISSOR_TEST); }
 bool Gpu2D::latest(Ring &r, std::atomic<int> &n, Picture &out) { std::lock_guard<std::mutex> g(lock); int i = n.load(); if (i < 0) return false; if (r.p[i].fence) { glWaitSync(r.p[i].fence, 0, GL_TIMEOUT_IGNORED); } out = r.p[i]; return true; }

@@ -16,11 +16,11 @@ public:
     void drawPad(const EyeView &v, int h);
     void recenter() { placed = false; }
     TextPanel *front = nullptr;                               /* message or options panel */
-    bool vignette = true, gameRunning = true, optionsOpen = false, prompts = true; int labels = 2;      /* labels beside the controllers: 0 off, 1 when looked at, 2 always */
+    bool vignette = false, gameRunning = true, optionsOpen = false, prompts = true; int labels = 2;      /* labels beside the controllers: 0 off, 1 when looked at, 2 always */
     Guide guide; ControllerModel pad[2];                      /* 0 left, 1 right */
     bool firstPerson() const { return f.firstPerson && haveWorld; }
 private:
     Gpu2D *gpu = nullptr; World *world = nullptr; Rig *rig = nullptr; RigFrame f; Tracked t; Gpu2D::Picture screen, hud; bool haveScreen = false, haveHud = false, haveWorld = false, placed = false, wasFirst = false, following = false;
     TextPanel label[2], prompt, tags; void drawTags(const EyeView &v, int h); std::vector<Hint> labelText[2]; Hint promptText; std::string titleText; float labelAlpha[2] = {}, promptAlpha = 0; bool textReady = false; void paint(); Pose besideHand(int h) const;
-    Pose theatre, panel, menuAt; bool menuShown = false; float dark = 0, change = 0; double last = 0;
+    Pose theatre, panel, menuAt; bool menuShown = false; float dark = 0, change = 0, insideFor = 0; double last = 0;
 };

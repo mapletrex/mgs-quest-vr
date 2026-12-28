@@ -19,7 +19,7 @@ Pose Rig::worldFrom(double now) const {
 void Rig::align(const VrScene &s) {                /* face the way Snake faces, standing exactly where he stands */
     yaw = wrapPi(fromGameAngle(s.facing) - headHeading()); standing = clampf(t.head.p.y, 0.2f, 2.2f); slowEye = standing;
     extra = standing < 1.3f ? settings.seatedEye - standing : 0;                    /* playing seated */
-    anchor = flat(t.head.p); lift = 0; asked = predicted = err = askedAtTick = predictedAtTick = roomAtTick = {}; virtualStance = s.stance; }
+    anchor = flat(t.head.p); lift = 0; asked = predicted = err = askedAtTick = predictedAtTick = roomAtTick = {}; if (!fromScope) virtualStance = s.stance; fromScope = false; }
 void Rig::recenter() { std::lock_guard<std::mutex> g(lock); wantAlign = true; }
 void Rig::scene(const VrScene &s, double now) {
     std::lock_guard<std::mutex> g(lock); bool was = fp; fp = (s.flags & VR_FIRST_PERSON) != 0; V3 pos{s.player[0] * MM, s.foot * MM, s.player[2] * MM}; bool newStage = have && memcmp(last.stage, s.stage, sizeof s.stage);
@@ -31,27 +31,28 @@ void Rig::scene(const VrScene &s, double now) {
     for (int k = 0; k < 2; k++) { float w = axis(want, k), g = s.granted[k] * MM; share[k] = std::fabs(w) > 0.002f ? clampf(g / w, 0, 1) : 1; if (std::fabs(w) > 0.004f) { open[k][w > 0] = share[k]; open[k][w <= 0] = 1; } }
     asked = asked - askedAtTick; predicted = predicted - predictedAtTick; askedAtTick = predictedAtTick = {};
     anchor = anchor + rotate(yawQuat(-yaw), {roomAtTick.x * share[0], 0, roomAtTick.z * share[1]}); roomAtTick = {};
-    bool jump = !have || !was || newStage || length(pos - snake) > 1.5f; snake = pos; last = s; have = true; tickAt = now;
+    bool jump = !have || !was || newStage || length(pos - snake) > 1.5f; snake = pos; last = s; have = true; tickAt = now; if (scope()) fromScope = true; else if (!fp && !(s.flags & VR_PLAYER)) fromScope = false;      /* he lies down for the sniper rifle and gets up after it: that was not you */
     err = before - (snake + predicted - rotate(yawQuat(yaw), anchor)); if (jump || length(err) > 1.5f) err = {};
     if (fp && t.headValid && (!was || newStage || wantAlign)) { align(s); wantAlign = false; } }
 int Rig::bodyStance() const {                                                      /* what your body does; the stick can only ask for lower */
     if (!settings.gestures || extra != 0 || standing <= 1.3f) return 0;
     float p = t.head.p.y / standing; int real = p < 0.44f ? 2 : p < (last.stance ? 0.82f : 0.72f) ? 1 : 0; return last.stance == VR_GROUND && p < 0.55f ? 2 : real; }
 void Rig::shift(int by) {                                                          /* one step down or up. Asking for up always works, also when you sat down since: how you are now becomes "standing" */
-    int want = stance() + by; want = want < 0 ? 0 : want > 2 ? 2 : want; if (bodyStance() > want) { standing = clampf(t.head.p.y, 0.2f, 2.2f); slowEye = standing; extra = standing < 1.3f ? settings.seatedEye - standing : 0; if (extra == 0) extra = 0.001f; }
+    int want = stance() + by; if (by < 0 && stance() == 2 && bodyStance() == 0) want = 0; /* he always gets up all the way */ want = want < 0 ? 0 : want > 2 ? 2 : want; if (bodyStance() > want) { standing = clampf(t.head.p.y, 0.2f, 2.2f); slowEye = standing; extra = standing < 1.3f ? settings.seatedEye - standing : 0; if (extra == 0) extra = 0.001f; }
     virtualStance = want; }
 void Rig::sample(const Tracked &n, double now) {
     std::lock_guard<std::mutex> g(lock); float dt = sampled > 0 ? clampf(float(now - sampled), 0, 0.1f) : 0; sampled = now; Tracked old = t; t = n; int m = main(), f = 1 - m;
     if (!t.headValid) { t.head = old.head; t.headValid = old.headValid; }
     for (int i = 0; i < 2; i++) if (!t.handValid[i]) { t.grip[i] = old.grip[i]; t.aim[i] = old.aim[i]; }
+    if (back) { back = false; if (t.headValid) anchor = flat(t.head.p); }
     /* Whoever starts bent over or on the couch and gets up afterwards must not end up above the ceiling: the added height only ever covers what is missing. */
     if (fp && t.headValid && t.head.p.y > standing) { standing = std::min(t.head.p.y, 2.2f); extra = extra > 0 ? clampf(settings.seatedEye - standing, 0, extra) : 0; }
     /* Top buttons: a tap opens the item or weapon list and it stays open, so your thumb is free for the stick. The same button or a trigger takes
      * what is picked. Holding the button puts the thing in hand away, or takes it out again. */
-    if (!fp) window[0] = window[1] = held[0] = held[1] = false;
+    bool lists = fp || scope(); if (!lists) window[0] = window[1] = held[0] = held[1] = false;
     if (choosing() && now - openedAt > 0.8 && !(last.flags & VR_MENU)) window[0] = window[1] = false;      /* the game said no, or something else came up */
-    for (int i = 0; i < 2; i++) { bool down = t.secondary[i] && fp; if (down && !held[i]) { held[i] = true; upperSince[i] = now; }
-        if (down && upperSince[i] >= 0 && !choosing() && now - upperSince[i] > 0.45) { (i == m ? tapWeapon : tapItem) = 2; upperSince[i] = -1; }
+    for (int i = 0; i < 2; i++) { bool down = t.secondary[i] && lists; if (down && !held[i]) { held[i] = true; upperSince[i] = now; }
+        if (down && upperSince[i] >= 0 && !choosing() && now - upperSince[i] > 0.45) { (i == m ? tapWeapon : tapItem) = 2; quickUntil[i] = now + 0.12; upperSince[i] = -1; }
         if (!down && held[i]) { held[i] = false; if (upperSince[i] >= 0) { bool open = !window[i]; window[0] = window[1] = false; window[i] = open; openedAt = now; } }
         if (choosing() && t.trigger[i] > 0.55f) { window[0] = window[1] = false; swallow[i] = true; }
         if (window[m] && t.primary[m] && now - openedAt > 0.2) window[m] = false;
@@ -160,7 +161,8 @@ void Rig::pad(HostPad &o) {
     std::lock_guard<std::mutex> g(lock); memset(&o, 0, sizeof o); o.connected = 1; if (fp) return;                      /* first person feeds the game directly */
     int m = main(), f = 1 - m; auto axis = [](float v) { return (int16_t)(clampf(v, -1, 1) * 32767); }; uint32_t b = 0; auto on = [&](bool c, uint32_t bit) { if (c) b |= bit; };
     on(t.menu || start, G_START); on(t.primary[m], G_CIRCLE); on(t.secondary[m], G_CROSS); on(t.stickClick[f], G_SELECT); o.axis[0] = axis(t.stickX[f]); o.axis[1] = axis(-t.stickY[f]); o.axis[2] = axis(t.stickX[m]); o.axis[3] = axis(-t.stickY[m]);
-    if (scope()) { b &= ~(uint32_t)G_CROSS; on(t.primary[f], G_CROSS); on(aiming() && !fireNow && (readyHold || shotQueued || pulled), G_SQUARE); if (t.secondary[m]) { o.axis[5] = 32767; o.axis[0] = axis(t.stickX[m]); o.axis[1] = axis(-t.stickY[m]); } on(t.secondary[f], G_L1); }
+    if (scope()) { b &= ~(uint32_t)G_CROSS; on(t.primary[f], G_CROSS); on(aiming() && !fireNow && (readyHold || shotQueued || pulled), G_SQUARE); if (sampled < quickUntil[m]) { b |= G_R1; tapWeapon = 0; } if (sampled < quickUntil[f]) { b |= G_L1; tapItem = 0; }
+        if (choosing()) { int h = std::max(std::fabs(t.stickX[0]), std::fabs(t.stickY[0])) > std::max(std::fabs(t.stickX[1]), std::fabs(t.stickY[1])) ? 0 : 1; b &= ~(uint32_t)(G_CIRCLE | G_CROSS | G_SQUARE); o.axis[window[m] ? 5 : 4] = 32767; o.axis[0] = axis(t.stickX[h]); o.axis[1] = axis(-t.stickY[h]); } }
     else { on(t.primary[f], G_SQUARE); on(t.secondary[f], have && last.flags & VR_PLAYER && (last.item == 1 || last.item == 12) ? G_L1 : G_TRIANGLE); on(t.squeeze[f] > 0.6f, G_L1); on(t.squeeze[m] > 0.6f, G_R1); if (t.trigger[f] > 0.5f) o.axis[4] = 32767;
         if (t.trigger[m] > 0.5f) { if (last.flags & VR_PLAYER && !(last.flags & (VR_SCENE | VR_CODEC))) b |= G_SQUARE; else o.axis[5] = 32767; } }
     o.buttons = b; }

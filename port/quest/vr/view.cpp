@@ -39,8 +39,9 @@ void Viewer::begin(double now, const Tracked &tracked) {
     if (textReady) { guide.update(f, t, rig->settings, optionsOpen, prompts && gameRunning && first, now); paint(); V3 look = rotate(t.head.q, {0, 0, -1}); int m = rig->main();
         for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
         promptAlpha += ((guide.prompt.text.empty() || optionsOpen ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
-    /* Leaning through a wall must not show the other side. */
-    float target = 0; if (first) { if (f.outside > 0.55f || world->headBlocked(f.body, head)) target = 1; } dark += (target - dark) * clampf(dt / 0.08f, 0, 1); }
+    /* Leaning through a wall must not show the other side. It never stays black: after a moment you are back where Snake stands. */
+    bool inside = first && (f.outside > 0.62f || (f.outside > 0.08f && world->headBlocked(f.body, head))); insideFor = inside ? insideFor + dt : 0; if (insideFor > 1.2f) { rig->comeBack(); insideFor = 0; }
+    dark += ((insideFor > 0.1f ? 1.f : 0.f) - dark) * clampf(dt / 0.12f, 0, 1); }
 void Viewer::drawPad(const EyeView &v, int h) { if (pad[h].ready()) pad[h].draw({v.proj * v.view, toMat(t.grip[h])}); else world->drawController(v, toMat(t.grip[h]), t.trigger[h], h == 0); }
 /* The name of every button, standing on the button itself with a thin pin, always turned to you. */
 void Viewer::drawTags(const EyeView &v, int h) {
@@ -73,10 +74,10 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
                 world->drawPanel(stage, toMat(at), r); } }
         else part(0, 0, 320, 240); }
     uint32_t fade = gpu->fade.load(); if (first && fade) world->drawTint((int)(fade >> 24) - 1, (fade >> 16 & 255) / 255.f, (fade >> 8 & 255) / 255.f, (fade & 255) / 255.f, 1);
-    if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.9f);
+    if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.75f);
     float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); 
     auto words = [&](TextPanel &tp, const Pose &at, float w, float used, float a) { Panel p; p.tex = tp.tex; p.v1 = used; p.w = w; p.h = w * tp.h * used / tp.w; p.alpha = a; p.onTop = true; world->drawPanel(stage, toMat(at), p); };
-    if (textReady && promptAlpha > 0.02f && first && !front) { V3 d = normalize(flatten(panel.p - t.head.p)); float a = headingOf(d); words(prompt, {yawQuat(a + 3.14159265f) * Quat{std::sin(-0.07f), 0, 0, std::cos(-0.07f)}, t.head.p + d * 1.2f + V3{0, -0.20f, 0}}, 1.0f, 1, promptAlpha); }
+    if (textReady && promptAlpha > 0.02f && first && !front) { V3 d = normalize(flatten(panel.p - t.head.p)); float a = headingOf(d); words(prompt, {yawQuat(a + 3.14159265f) * Quat{std::sin(-0.07f), 0, 0, std::cos(-0.07f)}, t.head.p + d * 1.2f + V3{0, -0.37f, 0}}, 0.88f, 1, promptAlpha); }
     if (front) { Panel p; p.tex = front->tex; p.w = 1.15f; p.h = p.w * front->h / front->w; p.u1 = p.v1 = 1; p.onTop = true; world->drawPanel(stage, toMat(menuAt), p);
         for (int i = 0; i < 2; i++) if (t.handValid[i]) { if (first) drawPad(stage, i); drawTags(stage, i); } }
     if (textReady) for (int h = 0; h < 2; h++) if (labelAlpha[h] > 0.02f && t.handValid[h]) { float used = std::min(1.f, (labelText[h].size() * 56 + 4.f) / label[h].h); words(label[h], besideHand(h), 0.185f, used, labelAlpha[h] * 0.95f); } }

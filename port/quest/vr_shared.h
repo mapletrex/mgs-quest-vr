@@ -34,7 +34,7 @@ typedef struct {
     int32_t player[3], foot, facing, stance, weapon, item, ammo, magazine, life, life_max;
     float granted[2];                                     /* how much of the step you asked for the game allowed */
     float run_speed;                                      /* mm per tick his own running covers; 0 until seen */
-    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn; int32_t ceiling;   /* ceiling: height of what is overhead, 32000 if nothing */   /* arms and legs: left, right; root_turn: his heading this tick */
+    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn; int32_t ceiling; int32_t other[4];      /* other: nearest person, filled in by test builds only */   /* ceiling: height of what is overhead, 32000 if nothing */   /* arms and legs: left, right; root_turn: his heading this tick */
     float hand[12];                                       /* where the held item was this tick */
     float fog_start, fog_range;                           /* metres; range 0: no fog */
     int32_t background[3]; char stage[12];

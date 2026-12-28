@@ -15,8 +15,11 @@ __attribute__((weak)) void script_input(VrInput *o) { memset(o, 0, sizeof *o); o
 __attribute__((weak)) void script_scene(const VrScene *s) {}
 __attribute__((weak)) void script_pad(HostPad *o) {}
 __attribute__((weak)) const void *script_tracked(uint32_t *n) { return 0; }
-void host_vr_input(VrInput *o) { script_input(o); uint32_t n; const void *t = script_tracked(&n); if (t) Dump(3, t, n); }
+void host_vr_input(VrInput *o) { const char *story = getenv("STORY"); if (story) { static int left = 100000; short *v = GP(short, image_symbol("linkvarbuf") + atoi(getenv("VARS")) + 10); if (left > 0 && *v < atoi(story)) *v = (short)atoi(story); if (scene_count > 600) left = 0; for (const char *l = getenv("LINKS"); l && *l && scene_count < 330;) { char *e; int k = strtol(l, &e, 10); GP(short, image_symbol("linkvarbuf"))[k] = (short)strtol(e + 1, &e, 0); l = *e ? e + 1 : e; } }      /* start a level as if the story had come this far */
+    script_input(o); uint32_t n; const void *t = script_tracked(&n); if (t) Dump(3, t, n); }
 void host_vr_scene(const VrScene *s) { scene_count++; last = *s; script_scene(s);
+    int full = 1; const char *l = getenv("SHOTS"); if (dump && l) for (full = 0; *l; l++) { unsigned at = strtoul(l, (char **)&l, 10); if (scene_count + 8 >= at && scene_count <= at) full = 1; if (!*l) break; }      /* only the moments asked for keep their 3D world: small files */
+    if (dump && !full) { VrScene e = *s; e.n_parts = e.n_quads = e.n_effects = 0; Dump(2, &e, sizeof e); return; }
     if (dump) { uint32_t a = s->n_parts * sizeof(VrPart), b = s->n_quads * sizeof(VrQuad), c = s->n_effects * sizeof(VrEffect), h[2] = {2, sizeof *s + a + b + c}; fwrite(h, 8, 1, dump); fwrite(s, sizeof *s, 1, dump); fwrite(GP(char, s->parts), 1, a, dump); fwrite(GP(char, s->quads), 1, b, dump); fwrite(GP(char, s->effects), 1, c, dump); } }
 static unsigned op_count[40], frames, frame_limit = 300; static uint64_t bytes_total, audio_bytes, start_ns;
 static void Summary(const char *why) {

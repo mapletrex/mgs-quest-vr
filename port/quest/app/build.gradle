@@ -7,8 +7,8 @@ android {
         applicationId "com.mapletrex.mgsvr"
         minSdk 29
         targetSdk 29          // lets the app read disc images in the Download folder
-        versionCode 6
-        versionName "0.6"
+        versionCode 7
+        versionName "0.7"
         ndk { abiFilters "arm64-v8a" }
         externalNativeBuild { cmake { arguments "-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=RelWithDebInfo" } }
     }

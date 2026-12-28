@@ -164,6 +164,17 @@ int VrTestPlayer(void); void VrTest(void);
 #endif
 static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || VrTestPlayer(); }
 /* First person only while the player really has control of Snake in the normal game world. */
+/* The game walks or climbs him somewhere by itself: out of the water at the very start, into a lift, through a door. That is a scene to watch, from its
+ * own camera. You become Snake when he is really yours, on his feet; a short nudge in the middle of play does not take the view away. */
+static int Scripted(void) { return GM_PlayerControl->r_sphere < 0 && (GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_ACT_ONLY)); }
+static int Watching(void) {
+    static CONTROL *whose; static char where[12]; static int busy, calm = 0; const char *n = GM_GetArea(0); if (!n) n = "";
+    if (VrTestPlayer()) return 0;
+    if (whose != GM_PlayerControl || strncmp(where, n, 11)) { whose = GM_PlayerControl; strncpy(where, n, 11); busy = 1000; calm = 0; }      /* arrived somewhere new */
+    if (Scripted() || (busy >= 1000 && (GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_ACT_ONLY)))) { calm = 0; if (busy < 1000) busy++; } else if (++calm >= 3) busy = 0;
+    return busy > 15; }
+/* Looking through a scope: the sniper rifle and the Stinger from the moment they are taken out, the Nikita while its missile flies. */
+static int Scoped(void) { return ((GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_WATCH))) || (GM_Weapon == WP_Nikita && (GM_PlayerStatus & PLAYER_ATTACK)); }
 static int drawing;                                                          /* the game is drawing its 3D world this tick */
 static int FirstPersonAllowed(void) {
     int s = GM_GameStatus;
@@ -173,28 +184,33 @@ static int FirstPersonAllowed(void) {
     if ((s & STATE_CUT_IN) && (GM_PlayerStatus & PLAYER_NOT_SIGHT)) return 0;              /* the game cuts to another camera (a guard in the lift...): show its picture */
     if (!drawing || DG_UnDrawFrameCount > 0 || (GV_PauseLevel & (GV_PAUSE_STOP | GV_PAUSE_READERROR))) return 0;       /* STOP: Codec, movies, forced messages, game over */
     /* Through-the-scope views are drawn by the game on the big screen. */
-    if ((GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger || GM_Weapon == WP_Nikita) && (GM_PlayerStatus & PLAYER_ATTACK)) return 0;
+    if (Scoped()) return 0;
     if (GM_Item == IT_Scope || GM_Item == IT_Camera) return 0;
-    return 1; }
+    return !Watching(); }
 
+/* The floor he stands on. While he goes down on one knee his middle sinks slower than his legs bend, so go by the floor itself unless he really falls. */
+static int Foot(CONTROL *c) {
+    int own = c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); if (!OrdinarySnake() || !sna_800ABBA0 || c->r_sphere <= 0 || c->levels[0] < -30000) return own;
+    return (c->grounded & 1) || (own - c->levels[0] < 350 && own - c->levels[0] > -350) ? c->levels[0] : own; }
 static int radar_flags, codec_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
 static void Capture(int which) {
     DG_CHANL *ch = &DG_Chanls[1]; CONTROL *c = GM_PlayerControl; static int was;
     if (!parts) { parts = malloc(MAX_PARTS * sizeof *parts); quads = malloc(MAX_QUADS * sizeof *quads); effects = malloc((MAX_EFFECTS + 1) * sizeof *effects);
         if (!parts || !quads || !effects) { fputs("vr: out of memory\n", stderr); abort(); } }
-    int fp = input.enabled && FirstPersonAllowed();
+    static int away; int fp = input.enabled && FirstPersonAllowed();      /* a scene that cuts twice must not flash your own view in between */
+    if (!fp) away = 6; else if (away && !VrTestPlayer() && away--) fp = 0;
     scene.magic = 0x5652534e; scene.tick++; scene.flags = 0; scene.n_parts = scene.n_quads = scene.n_effects = 0;
     scene.parts = (uint32_t)parts; scene.quads = (uint32_t)quads; scene.effects = (uint32_t)effects;
     ToFloat(&ch->eye, eye); memcpy(scene.camera, eye, sizeof eye); scene.screen = ch->screen;
     if (GM_PlayerBody && GM_PlayerBody->objs && c) {
         int st = GM_PlayerStatus, stance = GM_PlayerStance;
-        scene.flags |= VR_PLAYER | (fp ? VR_FIRST_PERSON : 0) | (GM_AlertMode >= ALERT_ACTIVE ? VR_ALERT : 0) | (st & PLAYER_ATTACK ? VR_AIMING : 0) | (st & PLAYER_INTRUDE ? VR_INTRUDE : 0)
+        scene.flags |= VR_PLAYER | (fp ? VR_FIRST_PERSON : 0) | (GM_AlertMode >= ALERT_ACTIVE ? VR_ALERT : 0) | (st & PLAYER_ATTACK || Scoped() ? VR_AIMING : 0) | (st & PLAYER_INTRUDE ? VR_INTRUDE : 0)
             | ((st & PLAYER_PAD_OFF) || (GM_GameStatus & STATE_PADRELEASE) ? VR_PAD_OFF : 0) | (st & PLAYER_CB_BOX ? VR_BOX : 0) | (st & PLAYER_CAUTION ? VR_ON_WALL : 0)
             | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | (GV_PauseLevel ? VR_MENU : 0)
             | (GM_Weapon == WP_Socom ? VR_RELEASE_FIRE : 0) | radar_flags;
         radar_flags = 0;
-        scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = OrdinarySnake() && sna_800ABBA0 && c->r_sphere > 0 && (c->grounded & 1) ? c->levels[0] : c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); scene.facing = c->rot.vy & 4095;
+        scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = Foot(c); scene.facing = c->rot.vy & 4095;
         scene.ceiling = c->levels[1];
         scene.stance = stance; scene.weapon = GM_Weapon; scene.item = GM_Item; scene.ammo = GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0; scene.magazine = GM_Magazine;
         scene.life = GM_Vitality; scene.life_max = GM_VitalityMax;
@@ -255,6 +271,8 @@ void __wrap_DG_ScreenChanl(DG_CHANL *c, int i) {
     held = *hand; MATRIX view = c->eye_inv; DG_AdjustOverscan(&view);
     for (int k = 0; k < c->objs_index; k++) { DG_OBJS *o = c->queue[k]; if (!o || o->root != hand) continue;
         o->world = held; for (int n = 0; n < o->n_models; n++) { o->objs[n].world = held; gte_CompMatrix(&view, &held, &o->objs[n].screen); } } }
+/* His breath in the cold hangs in front of his face, and that is where your eyes are. The game leaves it out in its own first-person view as well. */
+void __real_AN_Breath(MATRIX *head); void __wrap_AN_Breath(MATRIX *head) { DG_OBJS *p = PlayerObjs(); if (!(Active() && p && p->n_models > 6 && head == &p->objs[6].world)) __real_AN_Breath(head); }
 static int captured;
 void __wrap_DG_PrimChanl(DG_CHANL *c, int i) { __real_DG_PrimChanl(c, i); drawing = captured = 1; if (!VrGuarded(Capture, i, "vr")) { scene.n_parts = scene.n_quads = scene.n_effects = 0; scene.flags &= ~VR_FIRST_PERSON; host_vr_scene(&scene); } }
 /* The Codec, movies and the game-over screen switch 3D drawing off altogether. The app must still hear about every tick. */
@@ -272,18 +290,19 @@ static int Usual(GV_ACT *a) { return other_control ? other_control(a) : 0; }
 SNA(sna_anim_idle_8005275C); SNA(sna_anim_crouch_800527DC); SNA(sna_anim_prone_idle_800528BC); SNA(sna_anim_prone_move_800529C0); SNA(sna_anim_run_begin_80053B88); SNA(sna_anim_run_8005292C); SNA(sna_anim_duct_move_80054424); SNA(sna_anim_duct_idle_80054488);
 SNA(sna_anim_box_idle_800553EC); SNA(sna_anim_box_move_8005544C); SNA(sna_anim_box_stop_800554B4); SNA(sna_anim_shoot_weapon_80056B88); SNA(sna_anim_rungun_80056C3C); SNA(sna_anim_rungun_begin_80056BDC); SNA(sna_anim_punch_80058C10);
 SNA(sna_anim_wall_idle_and_c4_80052A5C); SNA(sna_anim_wall_move_80052BA8); SNA(sna_anim_wall_crouch_80052CCC); SNA(sna_anim_claymore_80057474);
-SNA(sna_anim_choke_80058E88); SNA(sna_anim_choke_drag_80059054); SNA(sna_anim_choke_rechoke_80058EF4);
+SNA(sna_anim_prone_begin_80053BE8); SNA(sna_anim_prone_standup_80053D74); SNA(sna_anim_choke_80058E88); SNA(sna_anim_choke_drag_80059054); SNA(sna_anim_choke_rechoke_80058EF4);
 static SnaInitWork *Sna(void) { return sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body ? sna_800ABBA0 : NULL; }
 static int In(const void *const *l) { SnaInitWork *w = Sna(); if (w) for (; *l; l++) if ((void *)w->field_9B8_fn_anim == *l) return 1; return 0; }
 static int Holding(void) { static const void *const l[] = {sna_anim_choke_80058E88, sna_anim_choke_drag_80059054, sna_anim_choke_rechoke_80058EF4, 0}; return In(l); }
 static int Settled(void) { static const void *const l[] = {sna_anim_idle_8005275C, sna_anim_crouch_800527DC, sna_anim_prone_idle_800528BC, sna_anim_prone_move_800529C0, sna_anim_run_begin_80053B88, sna_anim_run_8005292C, 0}; return In(l); }
+static int Tilting(void) { static const void *const l[] = {sna_anim_prone_begin_80053BE8, sna_anim_prone_standup_80053D74, 0}; return In(l); }
 static int Free(void) {
     static const void *const l[] = {sna_anim_duct_move_80054424, sna_anim_duct_idle_80054488, sna_anim_box_idle_800553EC, sna_anim_box_move_8005544C, sna_anim_box_stop_800554B4, sna_anim_shoot_weapon_80056B88, sna_anim_rungun_80056C3C, sna_anim_rungun_begin_80056BDC,
         sna_anim_punch_80058C10, sna_anim_wall_idle_and_c4_80052A5C, sna_anim_wall_move_80052BA8, sna_anim_wall_crouch_80052CCC, sna_anim_claymore_80057474, 0};
     return !(GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_DAMAGED | PLAYER_DOWNED)) && (Settled() || In(l)); }
 
 /* Through a scope the view is the game's own; turning your hand turns it. */
-static int Steering(void) { return input.enabled && input.steer && (GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & PLAYER_ATTACK) && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
+static int Steering(void) { return input.enabled && input.steer && GM_Weapon != WP_Nikita && Scoped() && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
 /* ---- walking ----
  * The game pushes Snake out of walls after each step, and assumes the small steps of his own run. Next to two crates that do not quite line up,
  * a larger step can throw him up to 1.8 m, straight through one of them. So the way is worked out here first, a few centimetres at a time:
@@ -298,13 +317,13 @@ static int Fits(CONTROL *c, SVECTOR *from, SVECTOR *to, int radius, int had) {  
     if (!Ground(c, to->vx, c->mov.vy, to->vz, &level)) return 0;
     return level < c->levels[0] + 600 || c->levels[0] < -30000; }
 static void Walk(CONTROL *c, const int *want, SVECTOR *end) {
-    SVECTOR p = c->mov; int radius = c->r_sphere > 450 ? 450 : c->r_sphere, far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), n = far_ / 40 + 1, level; if (c->hzd_height != -0x7fff) p.vy = c->hzd_height;
+    SVECTOR p = c->mov; int radius = c->r_sphere > 450 ? 450 : c->r_sphere, far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), n = far_ / 40 + 1, level, spare = 90; if (c->hzd_height != -0x7fff) p.vy = c->hzd_height;
     int known = Ground(c, p.vx, c->mov.vy, p.vz, &level); if (c->levels[0] < -30000) p.vy = c->mov.vy - c->height + 750;
     for (int i = 0; i < n; i++) {
         int dx = want[0] * (i + 1) / n - want[0] * i / n, dz = want[1] * (i + 1) / n - want[1] * i / n; SVECTOR v = {0}, best = p; int had = Room(c, &p, &v), done = 0;
         for (int way = 0; way < 3 && !done; way++) {                                         /* straight on; else along x; else along z */
             SVECTOR q = p; if (way != 2) q.vx += dx; if (way != 1) q.vz += dz; if (way && (way == 1 ? !dx : !dz)) continue;
-            for (int k = 0; k < 6; k++) { int room = Room(c, &q, &v); if (room >= radius || room == 0) break; int out = radius - room; if (out > 60) out = 60; q.vx -= v.vx * out / room; q.vz -= v.vz * out / room; }      /* slide: out of the nearest wall, by no more than he is in it */
+            for (int k = 0; k < 6; k++) { int room = Room(c, &q, &v); if (room >= radius || room == 0) break; int out = radius - room; if (out > 60) out = 60; if (had < radius - 40) { if (out > spare) out = spare; if (out <= 0) break; spare -= out; } q.vx -= v.vx * out / room; q.vz -= v.vz * out / room; }      /* slide: out of the nearest wall, by no more than he is in it, and gently after stepping off an edge */
             if (known ? Fits(c, &p, &q, radius, had) : !HZD_OnlineHazardCheck(c->map->hzd, &p, &q, HZD_CHK_SEGMENT, c->seg_flag)) best = q, done = 1; }
         if (!done) break;
         p = best; }
@@ -322,7 +341,9 @@ static int Drive(GV_ACT *a) {
     CONTROL *c = GM_PlayerControl; scene.granted[0] = scene.granted[1] = 0;
     if (c && input.unstick && c->map) Unstick(c);
     if (c && Steering()) { c->turn.vy = (c->turn.vy + input.steer_yaw) & 4095; int x = c->turn.vx + input.steer_pitch; c->turn.vx = x < -512 ? -512 : x > 512 ? 512 : x; return Usual(a); }
-    if (!Active() || !c || c->r_sphere < 0 || !Free() || !c->map) return Usual(a);
+    if (!Active() || !c || c->r_sphere < 0 || !c->map) return Usual(a);
+    if (Tilting() && !input.original) { c->step.vx = c->step.vz = 0; if (!Usual(a)) GM_ActControl(c); return 1; }      /* lying down slides his middle forward, getting up slides it back; you stay where you are */
+    if (!Free()) return Usual(a);
     if (input.original) { if (!Usual(a)) GM_ActControl(c); if (c->grounded & 1 && c->levels[0] > -30000) Remember(c); return 1; }
     int own = c->step.vx * c->step.vx + c->step.vz * c->step.vz;                            /* learn how fast he runs, so guards and timers stay fair */
     if ((GM_PlayerStatus & PLAYER_MOVE) && GM_PlayerStance == 0 && own > 25 * 25 && own < 250 * 250) { float v = (float)SquareRoot0(own); scene.run_speed = scene.run_speed ? scene.run_speed + (v - scene.run_speed) * 0.1f : v; }
@@ -433,9 +454,11 @@ void __wrap_GV_UpdatePadSystem(void) {
             if (Holding() || input.original) dir = input.push;                                                 /* dragging a guard: his own animation leads */
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }
             else if (GM_PlayerStatus & PLAYER_CAUTION) dir = -1;                             /* come away from the wall */
-            else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it */
+            else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.stance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it. Going down starts from standing still: at a run he would dive flat on his face */
             if (input.strike && Settled()) { if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= PAD_CIRCLE; }
             if ((b & ~before & PAD_CIRCLE) && (scene.ask & ASK_KNOCK) && !(scene.ask & (ASK_ACTION | ASK_GRAB)) && GM_Weapon != WP_C4) { float at[3] = {GM_PlayerControl->mov.vx, GM_PlayerControl->mov.vy, GM_PlayerControl->mov.vz}, d[3] = {rsin(input.heading) / 4096.f, 0, rcos(input.heading) / 4096.f}; if (Knock(at, d, 750)) b &= ~PAD_CIRCLE; } }
+        /* Knocked to the floor he waits for a fresh press of anything on the old pad. Pushing a stick or any button gets you up here, and so does waiting a moment. */
+        static int floored; if ((GM_PlayerStatus & PLAYER_DOWNED) && !menu && GM_Vitality > 0) { floored++; if ((floored > 10 && (b || input.push >= 0 || input.stance == 0)) || floored > 60) b = floored & 1 ? PAD_UP : 0; } else floored = 0;
         if (GM_GameStatus & STATE_PADRELEASE) b = 0, dir = -1;
         if (GM_GameStatus & STATE_PADMASK) { b &= GV_PadMask; if (!(GV_PadMask & PAD_UDLR)) dir = -1; }
         int port = input.second_port && (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) ? 1 : 0;
@@ -448,6 +471,15 @@ void __wrap_GV_UpdatePadSystem(void) {
         if (may_fire) may_fire = 0; else for (int i = 0; i < 4; i++) GV_PadData[i].release &= ~PAD_SQUARE; }
     /* The throwing animation holds on to the grenade for 7 ticks. In your own hand that feels like a delay, so skip to the release. */
     if (Active() && Sna() && Sna()->field_90C_pWeaponFn == (void *)sna_anim_grenade_80058470 && Sna()->field_924 == 2 && Sna()->m_ctrl.info2.frame < 6) Sna()->m_ctrl.info2.frame = 6;
+#ifdef VR_ARMS                                                              /* test builds: everything in his pockets */
+    { static int gave; if (Active() && !gave++) { for (int i = 0; i < WP_Max; i++) GM_WeaponsMax[i] = GM_Weapons[i] = 40; for (int i = 0; i < IT_Max; i++) if (i < IT_PalKey) GM_Items[i] = 1; } }
+#endif
+#ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
+    if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
+    if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
+    if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
+    if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
+#endif
     if (GM_lpfnPlayerActControl != Drive) other_control = GM_lpfnPlayerActControl;
     GM_lpfnPlayerActControl = Active() || Steering() ? Drive : other_control; }
 

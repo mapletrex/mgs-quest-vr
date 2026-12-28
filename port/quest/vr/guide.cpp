@@ -22,7 +22,8 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
     /* big screen */
     if (fl & VR_CODEC) { O = {{"Stick", "Left, right: tune"}, {"Stick", "Down: saved contacts"}}; M = {{lower(m), "Call, next line"}, {upper(m), "Skip, hang up"}}; }
     else if (fl & VR_SCENE) M = {{upper(m), "Skip the scene"}};
-    else if (f.scope) { M = {{"Hand", "Point to aim"}, {"Trigger", "Pull: fire. Lift finger: stop aiming"}, {lower(m), "Zoom in"}}; O = {{lower(o), "Zoom out"}, {"Stick", "Fine aim"}}; }
+    else if (f.scope && (f.weaponsOpen || f.itemsOpen)) { M = {{"Stick", "Either stick: pick one", true}, {f.weaponsOpen ? upper(m) : upper(o), "Take it"}}; O = {{"Stick", "Either stick: pick one", true}}; }
+    else if (f.scope) { M = {{"Hand", "Point to aim"}, {"Trigger", "Pull: fire"}, {lower(m), "Zoom in"}, {upper(m), "Weapons. Hold: put away"}}; O = {{"Stick", "Fine aim"}, {lower(o), "Zoom out"}, {upper(o), "Items"}}; }
     else if (fl & VR_PLAYER && (f.item == 1 || f.item == 12)) { O = {{"Stick", "Look around"}, {upper(o), "Put it away"}}; M = {{lower(m), "Zoom in"}, {upper(m), "Zoom out"}}; if (f.item == 12) M.push_back({"Trigger", "Take a picture"}); }
     else if (fl & VR_PLAYER && !(fl & (VR_MENU | VR_GAME_OVER))) { O = {{"Stick", "Move"}, {lower(o), "Square"}, {upper(o), "Triangle"}, {"Grip", "L1   Trigger: L2"}, {"Click", "Select"}}; M = {{lower(m), "Circle: action"}, {upper(m), "Cross: crouch"}, {"Trigger", "Square: weapon"}, {"Grip", "R1"}}; }
     else { O = {{"Stick", "Move"}, {lower(o), "Square"}, {upper(o), "Triangle"}}; M = {{lower(m), "Choose"}, {upper(m), "Back"}}; }
@@ -33,7 +34,7 @@ bool Guide::ask(const RigFrame &f, const RigSettings &s, double now, float dt) {
     std::string up = upper(m), item = upper(o); const struct { bool on; bool urgent; float limit; Hint h; } P[] = {
         {(a & ASK_CALL) != 0, true, 1e9f, {lower(o), "Codec call: answer it"}}, {(f.flags & VR_HOLDING) != 0, true, 6, {"Grip", "Keep hold. Squeeze again and again to choke him"}}, {(a & ASK_GRAB) != 0, true, 1e9f, {"Grip", "Squeeze to grab the guard"}},
         {(a & ASK_ACTION) != 0, true, 1e9f, {lower(m), "Use what is in front of you"}}, {(a & ASK_GAS) != 0, true, 8, {item, "Running out of air: press " + item + " and pick the gas mask"}}, {(a & ASK_HEAL) != 0, true, 8, {item, "Badly hurt: press " + item + ", pick a ration, press " + lower(m)}},
-        {(a & ASK_VENT) != 0 && f.bodyStance != VR_GROUND, true, 12, {"Stick", std::string("Low opening: ") + side(m) + " stick down twice, then crawl in"}}, {(a & ASK_EMPTY) != 0, false, 6, {up, "Out of ammo: press " + up + " and pick another weapon"}},
+        {(a & ASK_VENT) != 0 && f.bodyStance != VR_GROUND, false, 8, {"Stick", std::string("Low opening: ") + side(m) + " stick down twice, then crawl in"}}, {(a & ASK_EMPTY) != 0, false, 6, {up, "Out of ammo: press " + up + " and pick another weapon"}},
         {f.weapon == C4 && a & ASK_DETONATE, false, 6, {lower(m), "Set off your charges"}}, {(a & ASK_KNOCK) != 0, false, 5, {lower(m), "Knock to lure guards, or rap the wall by hand"}}};
     int n = sizeof P / sizeof *P, pick = -1; for (int i = 0; i < n; i++) { if (!P[i].on) continue; if (now - seenAt[i] > 20) shownFor[i] = 0; seenAt[i] = now; if (pick < 0 && shownFor[i] < P[i].limit && (P[i].urgent || lesson >= LESSONS)) pick = i; }
     if (pick < 0 && holdId >= 0 && now < holdUntil) return true;                             /* no flicker when standing on the edge */

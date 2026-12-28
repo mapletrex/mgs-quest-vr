@@ -7,7 +7,7 @@
 #include <vector>
 /* What the game thread tells the headset loop to show. */
 enum class Stage { Starting, NeedPermission, Searching, NoDiscs, NoGame, Running, Stopped };
-struct Shared {
+struct Shared { char caught[128] = {}; std::atomic<int> caughtCount{0};
     Gpu2D gpu; World world; Rig rig; Settings settings; Menu menu;
     std::atomic<Stage> stage{Stage::Starting}; std::atomic<bool> paused{true}; std::atomic<float> rumble{0}; std::atomic<bool> startTap{false};
     std::string home, message; std::mutex text; std::vector<unsigned char> image;

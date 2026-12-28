@@ -7,16 +7,16 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
     hand[0].clear(); hand[1].clear(); int m = s.leftHanded ? 0 : 1, o = 1 - m; auto &M = hand[m], &O = hand[o]; uint32_t a = f.ask, fl = f.flags;
     if (options) return;                                       /* the panel explains itself */
     if (f.firstPerson) {
-        if (f.weaponsOpen) { M = {{"Stick", "Pick a weapon", true}, {upper(m), "Let go to take it"}}; return; }
-        if (f.itemsOpen) { O = {{"Stick", "Pick an item", true}, {upper(o), "Let go to take it"}}; M = {{lower(m), "Use it now", true}}; return; }
+        if (f.weaponsOpen) { M = {{"Stick", "Either stick: pick a weapon", true}, {upper(m), "Take it"}, {"Trigger", "Take it"}}; O = {{"Stick", "Either stick: pick a weapon", true}}; return; }
+        if (f.itemsOpen) { O = {{"Stick", "Either stick: pick an item", true}, {upper(o), "Take it"}, {"Trigger", "Take it"}}; M = {{"Stick", "Either stick: pick an item", true}, {lower(m), "Use it now (ration, medicine)"}}; return; }
         if (fl & VR_HOLDING) { M = {{"Grip", "Keep hold. Squeeze again: choke", true}}; O = {{"Stick", "Drag him"}, {"Grip", "Keep hold. Squeeze again: choke", true}}; return; }
         const char *fire = "Punch"; switch (f.weapon) { case SOCOM: fire = "Rest finger: aim. Pull: shoot"; break; case FAMAS: fire = "Hold to fire"; break; case GRENADE: case STUN: case CHAFF: fire = "Hold, swing, let go: throw"; break; case NIKITA: fire = "Launch a missile"; break;
             case STINGER: case RIFLE: fire = "Rest finger: look through it"; break; case CLAYMORE: fire = "Put down a mine"; break; case C4: fire = "Stick on a charge"; break; default: break; }
         M.push_back({"Trigger", fire});
         const char *act = a & ASK_ACTION ? "Use this" : f.weapon == C4 && a & ASK_DETONATE ? "Set off the charges" : a & ASK_KNOCK ? "Knock on the wall" : f.weapon < 0 ? "Punch" : "Action"; M.push_back({lower(m), act, (a & (ASK_ACTION | ASK_DETONATE)) != 0});
-        M.push_back({upper(m), f.weapon < 0 ? "Tap: draw. Hold: choose" : "Tap: put away. Hold: choose", (a & ASK_EMPTY) != 0});
-        M.push_back({"Stick", f.stance == 0 ? "Turn. Down: crouch" : f.stance == 1 ? "Turn. Down: lie down. Up: stand" : "Turn. Up: get up"});
-        O.push_back({"Stick", "Walk. All the way: run"}); O.push_back({lower(o), a & ASK_CALL ? "Answer the call" : "Codec radio", (a & ASK_CALL) != 0}); O.push_back({upper(o), f.item < 0 ? "Tap: use item. Hold: choose" : "Tap: item off. Hold: choose", (a & (ASK_HEAL | ASK_GAS)) != 0});
+        M.push_back({upper(m), f.weapon < 0 ? "Weapons. Hold: draw" : "Weapons. Hold: put away", (a & ASK_EMPTY) != 0});
+        M.push_back({"Stick", f.stance == 0 ? "Turn. Down or click: crouch" : f.stance == 1 ? "Down: lie down. Up: stand" : "Turn. Up: get up"});
+        O.push_back({"Stick", "Walk. All the way: run"}); O.push_back({lower(o), a & ASK_CALL ? "Answer the call" : "Codec radio", (a & ASK_CALL) != 0}); O.push_back({upper(o), f.item < 0 ? "Items. Hold: put on" : "Items. Hold: take off", (a & (ASK_HEAL | ASK_GAS)) != 0});
         if (a & ASK_GRAB) for (int h : {0, 1}) hand[h].insert(hand[h].begin(), {"Grip", "Grab the guard", true});
         hand[0].push_back({"Menu", "Pause. Hold: options"}); return; }
     /* big screen */
@@ -32,8 +32,8 @@ bool Guide::ask(const RigFrame &f, const RigSettings &s, double now, float dt) {
     int m = s.leftHanded ? 0 : 1, o = 1 - m; uint32_t a = f.ask; if (!f.firstPerson || f.flags & VR_MENU || f.weaponsOpen || f.itemsOpen) { holdId = -1; return false; }
     std::string up = upper(m), item = upper(o); const struct { bool on; bool urgent; float limit; Hint h; } P[] = {
         {(a & ASK_CALL) != 0, true, 1e9f, {lower(o), "Codec call: answer it"}}, {(f.flags & VR_HOLDING) != 0, true, 6, {"Grip", "Keep hold. Squeeze again and again to choke him"}}, {(a & ASK_GRAB) != 0, true, 1e9f, {"Grip", "Squeeze to grab the guard"}},
-        {(a & ASK_ACTION) != 0, true, 1e9f, {lower(m), "Use what is in front of you"}}, {(a & ASK_GAS) != 0, true, 8, {item, "Running out of air: hold " + item + ", pick the gas mask"}}, {(a & ASK_HEAL) != 0, true, 8, {item, "Badly hurt: hold " + item + ", pick a ration, press " + lower(m)}},
-        {(a & ASK_VENT) != 0 && f.bodyStance != VR_GROUND, true, 12, {"Stick", std::string("Low opening: ") + side(m) + " stick down twice, then crawl in"}}, {(a & ASK_EMPTY) != 0, false, 6, {up, "Out of ammo: hold " + up + " and pick another weapon"}},
+        {(a & ASK_ACTION) != 0, true, 1e9f, {lower(m), "Use what is in front of you"}}, {(a & ASK_GAS) != 0, true, 8, {item, "Running out of air: press " + item + " and pick the gas mask"}}, {(a & ASK_HEAL) != 0, true, 8, {item, "Badly hurt: press " + item + ", pick a ration, press " + lower(m)}},
+        {(a & ASK_VENT) != 0 && f.bodyStance != VR_GROUND, true, 12, {"Stick", std::string("Low opening: ") + side(m) + " stick down twice, then crawl in"}}, {(a & ASK_EMPTY) != 0, false, 6, {up, "Out of ammo: press " + up + " and pick another weapon"}},
         {f.weapon == C4 && a & ASK_DETONATE, false, 6, {lower(m), "Set off your charges"}}, {(a & ASK_KNOCK) != 0, false, 5, {lower(m), "Knock to lure guards, or rap the wall by hand"}}};
     int n = sizeof P / sizeof *P, pick = -1; for (int i = 0; i < n; i++) { if (!P[i].on) continue; if (now - seenAt[i] > 20) shownFor[i] = 0; seenAt[i] = now; if (pick < 0 && shownFor[i] < P[i].limit && (P[i].urgent || lesson >= LESSONS)) pick = i; }
     if (pick < 0 && holdId >= 0 && now < holdUntil) return true;                             /* no flicker when standing on the edge */
@@ -49,12 +49,12 @@ void Guide::teach(const RigFrame &f, const Tracked &t, const RigSettings &s, flo
     case 0: prompt = {"Stick", "Push the " + L + " stick to walk where you look"}; moved += speed * dt; done = moved > 1.5f; break;
     case 1: prompt = {"Stick", "Push it all the way to run"}; ran += speed > 2.2f ? dt : 0; done = ran > 0.7f; break;
     case 2: prompt = {"Stick", "Turn with the " + R + " stick, left and right"}; turned += turn; done = turned > 1.0f; break;
-    case 3: prompt = {"Stick", "Crouch for real, or push the " + R + " stick down"}; done = f.bodyStance == VR_SQUAT; break;
+    case 3: prompt = {"Stick", "Push the " + R + " stick down to crouch, or press it in"}; done = f.bodyStance == VR_SQUAT; break;
     case 4: prompt = {"Stick", "Lie down: " + R + " stick down once more"}; done = f.bodyStance == VR_GROUND; break;
     case 5: prompt = {"Stick", "Get up: push the " + R + " stick up, and stand"}; done = f.bodyStance == VR_STAND; break;
     case 6: prompt = {"Trigger", f.weapon < 0 ? "Throw a punch, or pull the " + R + " trigger" : "Pull the " + R + " trigger to use your weapon"}; done = t.trigger[m] > 0.6f || (f.weapon < 0 && length(t.velocity[m]) > 2); break;
-    case 7: prompt = {item, "Hold " + item + ", pick an item with the " + L + " stick, let go"}; if (f.itemsOpen) opened = true; done = opened && !f.itemsOpen; break;
-    case 8: prompt = {up, "Hold " + up + ", pick a weapon with the " + R + " stick, let go"}; if (f.weaponsOpen) opened = true; done = opened && !f.weaponsOpen; break;
+    case 7: prompt = {item, "Press " + item + ", pick an item with a stick, press " + item + " again"}; if (f.itemsOpen) opened = true; done = opened && !f.itemsOpen; break;
+    case 8: prompt = {up, "Press " + up + ", pick a weapon with a stick, press " + up + " again"}; if (f.weaponsOpen) opened = true; done = opened && !f.weaponsOpen; break;
     case 9: prompt = {lower(o), std::string("Press ") + lower(o) + " for the Codec, or hand to ear and trigger"}; done = t.primary[o]; break;
     default: prompt = {"Menu", "Tap Menu to pause. Hold it for options and help"}; done = t.menu; }
     title = "Getting started  " + std::to_string(lesson + 1) + " of " + std::to_string(LESSONS); shown += dt;
@@ -62,6 +62,7 @@ void Guide::teach(const RigFrame &f, const Tracked &t, const RigSettings &s, flo
     if (done || shown > (lesson == LESSONS - 1 ? 10.f : 45.f)) { lesson++; shown = 0; was = false; } }
 void Guide::update(const RigFrame &f, const Tracked &t, const RigSettings &s, bool options, bool prompts, double now) {
     float dt = last > 0 ? clampf(float(now - last), 0, 0.1f) : 0; last = now; labels(f, s, options); prompt = {}; title.clear();
+    if (now < noticeUntil) { prompt = {"!", noticeText, true}; return; }
     if (options || !prompts) return;
     if (ask(f, s, now, dt)) { if (prompt.key.empty()) prompt = kept; kept = prompt; return; }
     teach(f, t, s, dt); }

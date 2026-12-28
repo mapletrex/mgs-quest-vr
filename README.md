@@ -4,8 +4,9 @@ A native, standalone Quest 3 VR version of *Metal Gear Solid: Integral* for peop
 head and hand tracking, no emulator. The game's own code runs as arm64; this repository replaces its camera, controls,
 drawing, sound output and disc access.
 
-**State:** versions 0.2 and 0.3 started and played on a real Quest 3 with a real disc. Version 0.4 fixes being thrown out of the
-level and the height of eyes and arms; so far it has been tested with a pretend headset and made-up levels only.
+**State:** versions 0.2 to 0.4 started and played on a real Quest 3 with a real disc. Version 0.5 reworks crouching and the item and
+weapon lists, gives every model room in memory, and keeps going when a single object crashes; so far it has been tested with a
+pretend headset and made-up levels only.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -16,10 +17,10 @@ longer steer. Its walls, guards' hearing and running speed still count.
 | | Right-handed (swap sides for left-handed) |
 |---|---|
 | Left stick | Walk. A soft push is silent, all the way is a run |
-| Right stick | Turn. Down: crouch, again: lie down. Up: get up |
+| Right stick | Turn. Down (or press it in): crouch, down again: lie down. Up: get up |
 | Right trigger | Shoot, throw, place, punch. Resting a finger on it raises the pistol |
 | A | Use what is in front of you, climb, knock, set off charges |
-| B / Y | Tap: weapon / item away and back. Hold: choose with that hand's stick |
+| B / Y | Tap: open weapons / items, pick with either stick, tap again to take. Hold: put away and back |
 | X | Codec (or hand to ear and trigger) |
 | Grips | Grab a guard who is within reach; squeeze again to choke |
 | Menu | Tap: pause. Hold: options |

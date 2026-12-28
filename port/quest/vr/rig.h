@@ -32,13 +32,13 @@ private:
     /* Where you are = where Snake is + what you asked for and he has not done yet + a small correction that fades out. */
     V3 snake, anchor, asked, predicted, askedAtTick, predictedAtTick, roomAtTick, err; double tickAt = 0, sampled = 0; float open[2][2] = {{1, 1}, {1, 1}};      /* open: share of movement getting through, per axis and direction */
     V3 travel; float speedNow = 0, yaw = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0, motion = 0, turnLatch = 0, stanceLatch = 0; int virtualStance = 0;
-    double upperSince[2] = {-1, -1}; bool window[2] = {false, false}, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
+    double upperSince[2] = {-1, -1}, openedAt = 0; bool window[2] = {false, false}, held[2] = {false, false}, swallow[2] = {false, false}, clickWas = false, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
     struct Fist { float peak = 0; V3 dir; double at = 0, rest = 0; } fist[2]; int strike = 0; V3 strikeAt, strikeDir;
     int readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, wasPulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0;
-    int rescue = 0; float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;
+    int rescue = 0, rise = 0; float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;
     bool scope() const { return have && !fp && !settings.bigScreen && last.flags & VR_PLAYER && last.flags & VR_AIMING && (last.weapon == 3 || last.weapon == 4 || last.weapon == 9); }
     bool aiming() const { return last.flags & VR_AIMING; }
     float headHeading() const { return headingOf(rotate(t.head.q, {0, 0, -1})); }
-    V3 correction(double now) const; Pose worldFrom(double now) const; void align(const VrScene &s); uint32_t weapon(); int stance() const;
+    V3 correction(double now) const; Pose worldFrom(double now) const; void align(const VrScene &s); uint32_t weapon(); int bodyStance() const; int stance() const { return std::max(bodyStance(), virtualStance); } void shift(int by); bool choosing() const { return window[0] || window[1]; }
     void place(const Pose &w, int hand, bool holding, float *m) const; V3 handAt(const Pose &w, int hand) const;
 };

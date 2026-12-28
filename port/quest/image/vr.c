@@ -59,7 +59,7 @@ static int HeldBy(const MATRIX *root) {                          /* which of Sna
 #define X0 ((int)offsetof(POLY_GT4, x0))
 static void CaptureObjs(DG_OBJS *o, int which, int cinematic) {
     int held = HeldBy(o->root), flags = o == PlayerObjs() ? PART_PLAYER : held == 4 ? PART_RIGHT_HAND : held >= 0 ? PART_OTHER_HELD : 0;
-    int first = scene.n_parts;
+    int first = scene.n_parts; if (o->n_models <= 0 || o->n_models > 200) return;
     if (first + o->n_models > MAX_PARTS) return;
     for (int i = 0; i < o->n_models; i++) {
         VrPart *p = &parts[first + i]; p->object = (uint32_t)o; p->piece = i; p->raise = o->objs[i].raise; p->flags = flags;
@@ -67,7 +67,7 @@ static void CaptureObjs(DG_OBJS *o, int which, int cinematic) {
     scene.n_parts += o->n_models;
     for (int i = 0; i < o->n_models; i++) {
         DG_OBJ *obj = &o->objs[i]; POLY_GT4 *k = obj->packs[which]; int extra = 0;
-        if (!k) continue;
+        if (!k || !obj->model) continue;
         for (DG_OBJ *e = obj; e; e = e->extend, extra++) {
             DG_MDL *mdl = e->model; const u_char *vi = mdl->vindices; const u_short *tex = mdl->texids;
             for (int f = 0; f < e->n_packs; f++, k++, vi += 4) {
@@ -98,6 +98,7 @@ static void Apply(const float *m, float x, float y, float z, float *o) { for (in
 static void CapturePrim(DG_PRIM *p, int which) {
     int type = p->type & 0x1f; const u_char *k = p->packs[which]; float m[12]; SVECTOR *pos = p->pos;
     if (!k || (p->type & DG_PRIM_INVISIBLE) || (p->group_id && !(p->group_id & DG_CurrentGroupID)) || type >= DG_PRIM_MAX) return;
+    if (!pos && !(p->type & (DG_PRIM_FREEPACKS | DG_PRIM_SORTONLY))) return;
     if (HeldBy(p->root) >= 0 && HeldBy(p->root) != 4) return;
     if (p->root) p->world = *p->root;
     ToFloat(&p->world, m);
@@ -169,6 +170,7 @@ static int FirstPersonAllowed(void) {
     if (!GM_PlayerBody || !GM_PlayerBody->objs || !GM_PlayerControl || !GM_PlayerControl->map) return 0;
     if (!OrdinarySnake()) return 0;
     if (MgsVideoReferenceRequired() || (s & (STATE_DEMO | STATE_PADDEMO | STATE_GAME_OVER | STATE_TAKING_PHOTO)) || (GM_PlayerStatus & (PLAYER_NOT_PLAYABLE | PLAYER_GAME_OVER))) return 0;
+    if ((s & STATE_CUT_IN) && (GM_PlayerStatus & PLAYER_NOT_SIGHT)) return 0;              /* the game cuts to another camera (a guard in the lift...): show its picture */
     if (!drawing || DG_UnDrawFrameCount > 0 || (GV_PauseLevel & (GV_PAUSE_STOP | GV_PAUSE_READERROR))) return 0;       /* STOP: Codec, movies, forced messages, game over */
     /* Through-the-scope views are drawn by the game on the big screen. */
     if ((GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger || GM_Weapon == WP_Nikita) && (GM_PlayerStatus & PLAYER_ATTACK)) return 0;
@@ -176,6 +178,7 @@ static int FirstPersonAllowed(void) {
     return 1; }
 
 static int radar_flags, codec_open; static void Situation(void); static void Skeleton(void);
+extern int VrGuarded(void (*)(int), int, const char *);
 static void Capture(int which) {
     DG_CHANL *ch = &DG_Chanls[1]; CONTROL *c = GM_PlayerControl; static int was;
     if (!parts) { parts = malloc(MAX_PARTS * sizeof *parts); quads = malloc(MAX_QUADS * sizeof *quads); effects = malloc((MAX_EFFECTS + 1) * sizeof *effects);
@@ -248,7 +251,7 @@ void __wrap_DG_ScreenChanl(DG_CHANL *c, int i) {
     for (int k = 0; k < c->objs_index; k++) { DG_OBJS *o = c->queue[k]; if (!o || o->root != hand) continue;
         o->world = held; for (int n = 0; n < o->n_models; n++) { o->objs[n].world = held; gte_CompMatrix(&view, &held, &o->objs[n].screen); } } }
 static int captured;
-void __wrap_DG_PrimChanl(DG_CHANL *c, int i) { __real_DG_PrimChanl(c, i); drawing = captured = 1; Capture(i); }
+void __wrap_DG_PrimChanl(DG_CHANL *c, int i) { __real_DG_PrimChanl(c, i); drawing = captured = 1; if (!VrGuarded(Capture, i, "vr")) { scene.n_parts = scene.n_quads = scene.n_effects = 0; scene.flags &= ~VR_FIRST_PERSON; host_vr_scene(&scene); } }
 /* The Codec, movies and the game-over screen switch 3D drawing off altogether. The app must still hear about every tick. */
 void __real_DG_SortChanlSystem(int which);
 void __wrap_DG_SortChanlSystem(int which) { captured = 0; __real_DG_SortChanlSystem(which); if (!captured) { drawing = 0; Capture(which); } }
@@ -380,6 +383,7 @@ static void Skeleton(void) {
     for (int i = 0; i < o->n_models; i++) { DG_MDL *m = o->objs[i].model; printf("[vr] piece %d on %d at %d %d %d box %d %d %d to %d %d %d\n", i, m->parent, m->tx, m->ty, m->tz, m->lx, m->ly, m->lz, m->ux, m->uy, m->uz); } }
 
 /* Crouching and lying down take the game's own steps (one button press, or a push while crouched). */
+static int Lowering(void) { int s = GM_PlayerStance; return s <= 2 && (int)input.stance != s && !(GM_PlayerStatus & (PLAYER_INTRUDE | PLAYER_CB_BOX)) && !input.fire && GM_Weapon != WP_Grenade && GM_Weapon != WP_StunGrenade && GM_Weapon != WP_ChaffGrenade; }      /* he has to lower the weapon first; it comes back up by itself */
 static int StanceButton(int *crawl) {
     static int cool; int s = GM_PlayerStance, w = (int)input.stance; *crawl = 0; if (cool) cool--;
     if (!Settled() || s > 2 || w == s || (GM_PlayerStatus & (PLAYER_INTRUDE | PLAYER_CB_BOX | PLAYER_ATTACK))) return 0;
@@ -394,6 +398,7 @@ void __wrap_GV_UpdatePadSystem(void) {
         static unsigned before; unsigned b = input.buttons; int crawl, dir = -1, pushing = input.step[0] * input.step[0] + input.step[1] * input.step[1] > 9;
         int menu = GV_PauseLevel != 0;
         if (!menu) {
+            if (Lowering()) b &= ~PAD_SQUARE;
             b |= StanceButton(&crawl);
             if (Holding()) dir = input.push;                                                 /* dragging a guard: his own animation leads */
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }

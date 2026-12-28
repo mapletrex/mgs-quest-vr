@@ -53,7 +53,7 @@ void host_audio_clear(void) {}
 void host_audio_ratio(unsigned r) {}
 void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); o->connected = port == 0; if (port == 0) script_pad(o); }
 void host_rumble(unsigned p, unsigned a, unsigned b) {}
-static void Crash(int s, siginfo_t *i, void *u) {
+static void Crash(int s, siginfo_t *i, void *u) { if (image_recover(u)) { printf("[caught] in %s\n", image_where(*GP(uint32_t, image_symbol("vr_shield") + 8))); return; }
     ucontext_t *c = u; uint32_t pc = (uint32_t)c->uc_mcontext.pc, lr = (uint32_t)c->uc_mcontext.regs[30];
     printf("\nCRASH signal %d, address %p\n  at   %08x %s\n", s, i->si_addr, pc, image_where(pc)); printf("  from %08x %s\n", lr, image_where(lr));
     uint32_t fp = (uint32_t)c->uc_mcontext.regs[29];

@@ -71,8 +71,9 @@ void host_vr_input(VrInput *o) { shared.rig.input(*o); }
 void host_vr_scene(const VrScene *s) { static TickClock clock; double now = clock.tick(appNow()); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); }
 }
 
-static struct sigaction oldAction[NSIG];
+static struct sigaction oldAction[NSIG]; static pthread_t gameId;
 static void crashed(int s, siginfo_t *i, void *u) {
+    if (pthread_equal(pthread_self(), gameId) && image_recover(u)) { static int told = 0; if (told < 60) { told++; char b[300]; const uint32_t *v = (const uint32_t *)(uintptr_t)image_symbol("vr_shield"); int n = snprintf(b, sizeof b, "CAUGHT signal %d at %08x in %s\n", s, v[3], image_where(v[2])); int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND); if (fd >= 0) { if (write(fd, b, n)) {} close(fd); } snprintf(shared.caught, sizeof shared.caught, "%s", image_where(v[2])); shared.caughtCount++; } return; }
     ucontext_t *c = (ucontext_t *)u; uint64_t pc = c->uc_mcontext.pc, lr = c->uc_mcontext.regs[30], fp = c->uc_mcontext.regs[29]; char b[400]; int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND);
     auto put = [&](int n) { if (fd >= 0 && write(fd, b, std::min<int>(n, sizeof b)) < 0) {} __android_log_write(ANDROID_LOG_ERROR, "snakevr", b); };
     put(snprintf(b, sizeof b, "CRASH signal %d at address %p, code %llx %s, from %llx %s\n", s, i->si_addr, (unsigned long long)pc, pc >> 32 ? "" : image_where((uint32_t)pc), (unsigned long long)lr, lr >> 32 ? "" : image_where((uint32_t)lr)));
@@ -81,9 +82,11 @@ static void crashed(int s, siginfo_t *i, void *u) {
     sigaction(s, &oldAction[s], nullptr); }
 struct Start { EGLDisplay d; EGLContext c; EGLSurface s; std::vector<std::string> folders; };
 static void *gameThread(void *p) {
-    Start *st = (Start *)p; pthread_setname_np(pthread_self(), "game"); static char alt[65536]; stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt; sigaltstack(&ss, nullptr);
+    Start *st = (Start *)p; gameId = pthread_self(); pthread_setname_np(pthread_self(), "game"); static char alt[65536]; stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt; sigaltstack(&ss, nullptr);
     struct sigaction sa{}; sa.sa_sigaction = crashed; sa.sa_flags = SA_SIGINFO | SA_ONSTACK; for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, &oldAction[s]);
-    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.2 started");
+    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.5 started");
+    if (FILE *f = fopen((shared.home + "/log-previous.txt").c_str(), "r")) { char l[500]; std::string why; while (fgets(l, sizeof l, f)) if (!strncmp(l, "CRASH ", 6)) { why = l; for (int k = 0; k < 4 && fgets(l, sizeof l, f) && l[0] == ' '; k++) why += l; } fclose(f);
+        if (!why.empty()) { vrLog("last time: %s", why.c_str()); shared.startTap = false; std::string m = "The game crashed last time. Sorry.\nPlease send a picture of this:\n"; for (size_t k = 0; k < why.size() && k < 500;) { size_t e = why.find('\n', k); if (e == std::string::npos) e = why.size(); for (size_t c = k; c < e; c += 50) m += "\n" + why.substr(c, std::min<size_t>(50, e - c)); k = e + 1; } m += "\n\nPress A to play."; shared.say(Stage::NoDiscs, m); while (!shared.startTap) usleep(100000); } }
     if (!eglMakeCurrent(st->d, st->s, st->s, st->c)) { shared.say(Stage::Stopped, "Could not set up graphics for the game."); return nullptr; }
     if (shared.image.empty()) { shared.say(Stage::NoGame, "This is the public build of the app.\nIt has no game part, so there is\nnothing to play in it."); return nullptr; }
     DiscSet discs;

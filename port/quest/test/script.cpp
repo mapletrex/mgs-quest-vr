@@ -24,6 +24,8 @@ static void player() {
     if (play == "corner" && k > 0 && last.magic) { static const float to[6][2] = {{-1.6f, -1.8f}, {-3.0f, -1.0f}, {-2.6f, 3.3f}, {2.95f, -1.5f}, {-3.9f, 3.9f}, {-3.9f, 3.2f}}; int g = k / 130 % 6; float x = to[g][0] - last.player[0] * 0.001f, z = to[g][1] - last.player[2] * 0.001f, a = headingOf({x, 0, z}) + 0.5f * std::sin(k * 0.7f); t.stickX[L] = -std::sin(a); t.stickY[L] = std::cos(a); }
     if (play == "fuzz" && k > 0) { static float a, y; if (k % 11 == 1) a = rand() % 628 / 100.f; if (k % 37 == 1) y = rand() % 628 / 100.f; yaw = y; t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); at.x += 0.25f * std::sin(k * 0.09f); if (k % 400 > 330) t.stickY[R] = k % 20 < 6 ? (k % 400 < 365 ? -1.f : 1.f) : 0; if (k == 1) srand(getenv("SEED") ? atoi(getenv("SEED")) : 1); }
     if (play == "soft" && k > 0 && k < 90) t.stickY[L] = 0.5f;                                              /* a quiet step */
+    if (play == "crouchshot") { if (k > 0 && k < 6) t.stickY[R] = -1; if (k > 40) { t.touch[R] = true; t.trigger[R] = k % 40 < 5 ? 1.f : 0; } }
+    if (play == "resting") { t.touch[R] = true; if (k > 30 && k < 36) t.stickY[R] = -1; if (k > 90 && k < 96) t.stickY[R] = 1; }      /* a finger on the trigger all the time */
     if (play == "circle" && k > 0 && k < 160) { t.stickX[L] = std::sin(k * 0.08f); t.stickY[L] = std::cos(k * 0.08f); }
     if (play == "swap") { if ((k > 0 && k < 4) || (k > 40 && k < 44)) t.secondary[R] = true; if (k > 80 && k < 120) { t.secondary[R] = true; if (k > 95 && k < 99) t.stickX[R] = 1; } }
     if (play == "knock") { at.z -= 0.0f; if (k > 0 && k < 70) t.stickY[L] = 1; if (k > 90 && k < 94) t.primary[R] = true; }

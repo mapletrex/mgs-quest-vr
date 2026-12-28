@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <asm/sigcontext.h>
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
@@ -80,6 +83,15 @@ int image_load(const void *elf, long n) {
         if (mprotect(GP(char, lo), hi - lo, PROT_READ | PROT_EXEC)) { snprintf(image_error, sizeof image_error, "cannot make code executable: %s", strerror(errno)); return -1; } }
     return 0;
 }
+typedef struct { uint32_t armed, caught, pc, address; uint64_t x[12], sp, d[8]; } Shield;        /* the same as in image/shield.c */
+int image_recover(void *u) {
+    ucontext_t *c = u; uint32_t at = image_symbol("vr_shield"); if (!at) return 0; Shield *s = GP(Shield, at); uint64_t sp = c->uc_mcontext.sp;
+    if (!s->armed || c->uc_mcontext.pc >> 32 || sp > s->sp || s->sp - sp > 0x400000) return 0;        /* only the game's own code, on the stack the shield is on */
+    s->armed = 0; s->caught++; s->pc = (uint32_t)c->uc_mcontext.pc; s->address = (uint32_t)c->uc_mcontext.fault_address;
+    for (int i = 0; i < 12; i++) c->uc_mcontext.regs[19 + i] = s->x[i];
+    c->uc_mcontext.regs[0] = 1; c->uc_mcontext.sp = s->sp; c->uc_mcontext.pc = s->x[11];
+    struct _aarch64_ctx *r = (void *)c->uc_mcontext.__reserved; if (r->magic == FPSIMD_MAGIC) { struct fpsimd_context *f = (void *)r; for (int i = 0; i < 8; i++) f->vregs[8 + i] = s->d[i]; }
+    return 1; }
 char *image_scratch(void) { return GP(char, stack_top); }
 uint32_t image_base(void) { return LINKED_AT + slide; }
 uint32_t image_call(uint32_t fn, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return image_enter(fn, a, b, c, d, stack_top); }

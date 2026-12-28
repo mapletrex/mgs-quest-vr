@@ -31,7 +31,7 @@ static void Texture(int id, int x, int y, int depth8, int r, int g, int b, int k
     LoadImage(&t, (u_long *)px); DrawSync(0); LoadImage(&c, (u_long *)pal); DrawSync(0);
     DG_SetTexture(id, depth8, kind == 2 ? 1 : 0, &t, &c, n); }
 typedef struct { DG_DEF def; DG_MDL more[18]; } Def;
-static char pool[200000]; static int used; static void *Take(int n) { void *p = pool + used; used += (n + 7) & ~7; if (used > (int)sizeof pool) abort(); return p; }
+static char pool[3000000]; static int used; static void *Take(int n) { void *p = pool + used; used += (n + 7) & ~7; if (used > (int)sizeof pool) abort(); return p; }
 static void Box(DG_DEF *d, DG_MDL *m, int x0, int y0, int z0, int x1, int y1, int z1, int tex, int inward) {
     static const u_char face[6][4] = {{0, 1, 3, 2}, {5, 4, 6, 7}, {4, 0, 2, 6}, {1, 5, 7, 3}, {4, 5, 1, 0}, {2, 3, 7, 6}};
     SVECTOR *v = Take(8 * sizeof *v); u_char *vi = Take(24), *ni = Take(24), *uv = Take(48); u_short *t = Take(12); SVECTOR *n = Take(8 * sizeof *n);
@@ -69,6 +69,7 @@ static struct { DG_OAR oar; MOTION_ARCHIVE data[64]; MOTION_TABLE table[400 * 18
 static void Cache(const char *name, int kind, void *p) { if (GV_SetCache(GV_CacheID(GV_StrCode(name), kind), p)) printf("[test] cache %s failed\n", name); }
 static void Wall(int i, int x0, int z0, int x1, int z1, int h) { HZD_VEC a = {.x = x0, .z = z0, .y = 0, .h = h}, b = {.x = x1, .z = z1, .y = 0, .h = h}; int swap = x0 > x1; hazard.wall[i].p1 = swap ? b : a; hazard.wall[i].p2 = swap ? a : b; }
 #define OFF(m) (void *)((char *)(m) - (char *)&hazard)
+static void Broken(GV_ACT *a); static void Shaky(GV_ACT *a);
 static void SnakeScene(void) {
     if (!started) { started = 1; MgsVideoStage("s00a"); GV_PauseLevel = 0; static char end[8]; GCL_SetCommandLine(end); GM_GameStatus = 0;
         Texture(101, 640, 0, 0, 24, 26, 28, 0); Texture(102, 704, 0, 1, 30, 22, 10, 1); Texture(103, 768, 0, 0, 14, 20, 26, 1); Texture(GV_StrCode("lsight"), 832, 0, 0, 31, 6, 6, 2); Texture(GV_StrCode("empty2"), 896, 0, 0, 31, 31, 31, 2); Texture(GV_StrCode("shadow"), 960, 0, 0, 4, 4, 4, 2);
@@ -98,16 +99,23 @@ static void SnakeScene(void) {
         Cache("snake", 'o', &motions.oar);
         GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; for (int i = 1; i < 10; i++) { GM_Weapons[i] = 40; GM_WeaponsMax[i] = 50; } GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
         for (int i = 0; i < 6; i++) { d = Begin(1); Box(d, d->models, -400, 0, -400, 400, 800, 400, 102, 0); DG_OBJS *o = Add(d, 1); o->world.t[0] = i * 1400 - 3400; o->world.t[2] = 700 + (i & 1) * 1200; }    /* crates all the way round, also far outside the PS1 view */
+        if (vr_test_mode == 5) for (int i = 0; i < 60; i++) { d = Begin(18); for (int k = 0; k < 18; k++) { Box(d, &d->models[k], -60 + k * 130 - 1100, 0, -60, 60 + k * 130 - 1100, 120, 60, 102, 0); d->models[k].parent = k ? 0 : -1; } DG_OBJS *o = Add(d, 1); o->world.t[0] = i % 8 * 900 - 3400; o->world.t[1] = 2100 + i / 8 * 90; o->world.t[2] = i / 8 * 900 - 3400; }
         void *w = NewSnake(1, 1, 0, 0); printf("[test] snake %s\n", w ? "ready" : "failed"); if (!w) abort(); GM_PlayerControl->mov.vy = 0; }
     Overlay(); Radar();
     GV_PauseLevel = 0; GM_GameStatus &= ~(STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE); GM_PlayerStatus &= ~PLAYER_PAD_OFF;
     CONTROL *c = GM_PlayerControl; if (!c) return;
+    if (vr_test_mode == 5 && tick > 100 && tick % 40 == 0) { int full = 0; for (int i = 0; i < DG_Chanls[1].objs_index; i++) { DG_OBJS *o = DG_Chanls[1].queue[i]; for (int k = 0; k < o->n_models; k++) full += o->objs[k].packs[GV_Clock] == NULL; }
+        void *m = GV_AllocMemory(GV_PACKET_MEMORY0, 24000); printf("[memory] t%d models without a picture: %d, room for the Codec: %s\n", tick, full, m ? "yes" : "NO"); if (m) GV_FreeMemory(GV_PACKET_MEMORY0, m); }
+    if (vr_test_mode == 6 && tick == 130) { GV_SetNamedActor(GV_NewActor(GV_ACTOR_USER, sizeof(GV_ACT)), Broken, NULL, "broken.c"); GV_SetNamedActor(GV_NewActor(GV_ACTOR_USER, sizeof(GV_ACT)), Shaky, NULL, "shaky.c"); puts("[test] two broken objects"); }
+    if (vr_test_mode == 7) { if (tick >= 140 && tick < 200) { GM_GameStatus |= STATE_CUT_IN; GM_PlayerStatus |= PLAYER_NOT_SIGHT; } if (tick == 200) { GM_GameStatus &= ~STATE_CUT_IN; GM_PlayerStatus &= ~PLAYER_NOT_SIGHT; } }
     if (vr_test_mode == 4 && (tick == 200 || tick == 300)) { c->mov.vx = tick == 200 ? 9000 : -7000; c->mov.vy = 5000; puts("[launch] thrown out on purpose"); }
     { static int px, pz, on, far_; int d = abs(c->mov.vx - px) + abs(c->mov.vz - pz); if (on && d > 400) printf("[launch] t%d %d mm: %d %d -> %d %d\n", tick, d, px, pz, c->mov.vx, c->mov.vz); if ((abs(c->mov.vx) > 4000 || abs(c->mov.vz) > 4000) && !far_) { far_ = 1; printf("[launch] OUTSIDE at t%d: %d %d %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz); } on = 1; px = c->mov.vx; pz = c->mov.vz; }
     static int seen = -1, mag = -1, st = -1, lx, lz, act = -1; int action = GM_PlayerBody->m_ctrl->info1.action; int now = GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_MOVE | PLAYER_SQUAT | PLAYER_GROUND | PLAYER_NORMAL);
     if (now != seen || action != act || mag != GM_Magazine || st != GM_PlayerStance || abs(c->mov.vx - lx) + abs(c->mov.vz - lz) > 150 || tick % 60 == 0) {
         printf("[snake] t%d pos %d %d %d facing %d stance %d status %x magazine %d action %d ammo %d\n", tick, c->mov.vx, c->mov.vy, c->mov.vz, c->rot.vy, GM_PlayerStance, GM_PlayerStatus, GM_Magazine, action, GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0); act = action; lx = c->mov.vx; lz = c->mov.vz; }
     seen = now; mag = GM_Magazine; st = GM_PlayerStance; }
+static void Broken(GV_ACT *a) { *(volatile int *)0x10 = tick; }
+static void Shaky(GV_ACT *a) { if (tick % 97 == 0) { void (*f)(void) = 0; f(); } }
 void VrTest(void) {
     if (!tick) { FILE *f = fopen("snake-test.txt", "r"); if (f) { vr_test_mode = 1; fclose(f); } }        /* for the pretend headset, which cannot pass options */
     if (tick++ < 60) return;

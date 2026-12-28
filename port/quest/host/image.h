@@ -10,6 +10,7 @@ uint32_t image_symbol(const char *name);
 uint32_t image_call(uint32_t fn, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 uint32_t image_base(void);
 char *image_scratch(void);                                  /* 64 KB of low memory for passing strings */
+int image_recover(void *ucontext);                         /* in a signal handler: 1 if the game can carry on after this crash */
 const char *image_where(uint32_t address);                  /* nearest function name, for crash reports */
 extern char image_error[256];
 extern int image_missing_calls;

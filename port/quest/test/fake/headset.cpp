@@ -38,7 +38,8 @@ void JNIEnv::CallVoidMethod(jobject, jmethodID, ...) { printf("(asked for file a
 static JNIEnv env; jint JavaVM::AttachCurrentThread(JNIEnv **e, void *) { *e = &env; return 0; } jint JavaVM::DetachCurrentThread() { return 0; }
 static JavaVM vm; static int token; static ANativeActivity activity = {&vm, &token, nullptr}; static android_app app = {&activity, 0};
 extern "C" void ANativeActivity_finish(ANativeActivity *) { app.destroyRequested = 1; } extern "C" int ALooper_pollOnce(int ms, int *, int *, void **) { if (ms > 0) usleep(ms * 1000); return -3; }
-extern "C" AAsset *AAssetManager_open(AAssetManager *, const char *n, int) { const char *g = getenv("GAME_IMAGE"); return g && !strcmp(n, "game.elf") ? (AAsset *)fopen(g, "rb") : nullptr; }
+extern "C" AAsset *AAssetManager_open(AAssetManager *, const char *n, int) { const char *g = getenv("GAME_IMAGE"); if (strcmp(n, "game.elf")) { const char *d = getenv("ASSETS"); return d ? (AAsset *)fopen((std::string(d) + "/" + n).c_str(), "rb") : nullptr; } return g ? (AAsset *)fopen(g, "rb") : nullptr; }
+extern "C" const void *AAsset_getBuffer(AAsset *a) { static std::vector<char> keep[4]; static int k = 0; auto &b = keep[k++ & 3]; b.clear(); char part[65536]; size_t n; while ((n = fread(part, 1, sizeof part, (FILE *)a)) > 0) b.insert(b.end(), part, part + n); return b.data(); }
 extern "C" off_t AAsset_getLength(AAsset *a) { FILE *f = (FILE *)a; long p = ftell(f); fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, p, SEEK_SET); return n; } extern "C" int AAsset_read(AAsset *a, void *b, size_t n) { return (int)fread(b, 1, n > 65536 ? 65536 : n, (FILE *)a); } extern "C" void AAsset_close(AAsset *a) { fclose((FILE *)a); }
 /* --- sound: pulls 44100 samples a second --- */
 static aaudio_data_callback_result_t (*pull)(AAudioStream *, void *, void *, int32_t);

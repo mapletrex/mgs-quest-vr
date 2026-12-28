@@ -11,6 +11,7 @@ static float &axis(V3 &v, int k) { return k ? v.z : v.x; }
 V3 Rig::correction(double now) const { float k = clampf(float((now - tickAt) / 0.0333), 0, 1), y = std::exp(-float(now - tickAt) / 0.07f); return {err.x * (1 - k), err.y * y, err.z * (1 - k)}; }
 Pose Rig::worldFrom(double now) const {
     Quat q = yawQuat(yaw); Pose w{q, snake + predicted + correction(now) + V3{0, lift + extra + settings.heightOffset, 0} - rotate(q, flat(anchor))};
+    if (!fp) return w;
     /* Whatever happens elsewhere: your eyes stay within reach of him, and between the floor and a tall person's height. */
     V3 eye = w * t.head.p, off = eye - snake, side = flat(off); float d = length(side), high = std::max(2.1f, t.head.p.y + std::max(0.f, settings.heightOffset) + 0.1f), y = clampf(off.y, 0.15f, high); if (!(d < 1e6f) || !(std::fabs(off.y) < 1e6f)) { limited++; return {q, snake + V3{0, 1.6f, 0} - rotate(q, t.head.p)}; }
     if (d > 0.7f) { w.p = w.p - side * ((d - 0.7f) / d); limited++; } if (std::fabs(y - off.y) > 0.001f) { w.p.y += y - off.y; if (std::fabs(y - off.y) > 0.05f) limited++; }

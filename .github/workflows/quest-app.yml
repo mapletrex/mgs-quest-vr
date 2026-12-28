@@ -13,7 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check that no game part is in the repository
-        run: test ! -e port/quest/app/src/main/assets && ! git ls-files | grep -iE '\.(elf|bin|cue|img|iso|apk)$'
+        run: |
+          # the openly licensed controller models are the only files the app may carry
+          test "$(cd port/quest/app/src/main/assets && find . -type f | sort | xargs)" = "./controllers/LICENSE.md ./controllers/left.glb ./controllers/right.glb"
+          ! git ls-files | grep -iE '\.(elf|bin|cue|img|iso|apk)$'
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4

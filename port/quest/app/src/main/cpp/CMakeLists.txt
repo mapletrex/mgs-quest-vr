@@ -5,7 +5,7 @@ set(Q ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)
 add_library(glue STATIC ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
 target_include_directories(glue PUBLIC ${ANDROID_NDK}/sources/android/native_app_glue)
 add_library(snakevr SHARED main.cpp game.cpp ${Q}/host/image.c ${Q}/host/posix.c
-    ${Q}/vr/gpu2d.cpp ${Q}/vr/world.cpp ${Q}/vr/rig.cpp ${Q}/vr/view.cpp ${Q}/vr/text.cpp ${Q}/vr/menu.cpp ${Q}/vr/discs.cpp)
+    ${Q}/vr/gpu2d.cpp ${Q}/vr/world.cpp ${Q}/vr/rig.cpp ${Q}/vr/view.cpp ${Q}/vr/text.cpp ${Q}/vr/menu.cpp ${Q}/vr/guide.cpp ${Q}/vr/body.cpp ${Q}/vr/discs.cpp)
 target_compile_features(snakevr PRIVATE cxx_std_17)
 target_compile_options(snakevr PRIVATE -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -fno-strict-aliasing)
 target_compile_definitions(snakevr PRIVATE HOST_APP=1)

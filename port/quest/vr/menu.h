@@ -4,11 +4,11 @@
 #include "text.h"
 #include <functional>
 #include <string>
-struct Settings : RigSettings { bool vignette = true, buttonHints = true; };
+struct Settings : RigSettings { bool vignette = true, prompts = true, showBody = true; int labels = 2, lesson = 0; };
 bool loadSettings(Settings &s, const std::string &file); void saveSettings(const Settings &s, const std::string &file);
 class Menu {
 public:
-    bool open = false; std::function<void()> onRecenter, onQuit;
+    bool open = false; std::function<void()> onRecenter, onQuit, onPractice;
     /* Returns true when an option changed. Call once per headset frame, also while closed (it watches the Menu button). */
     bool update(const Tracked &t, Settings &s, double now);
     bool menuTap();                                            /* a short press of Menu: pass it to the game as Start */

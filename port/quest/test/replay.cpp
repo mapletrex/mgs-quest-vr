@@ -26,9 +26,9 @@ int main(int argc, char **argv) {
             uint32_t at = (uint32_t)(uintptr_t)lowmem; s.parts = at; s.quads = at + s.n_parts * sizeof(VrPart); s.effects = s.quads + s.n_quads * sizeof(VrQuad);
             now += 0.029; if (getenv("SKIP_WORLD")) gpu.skipWorld = s.flags & VR_FIRST_PERSON; world.submit(s, gpu, now); rig.scene(s, now); scenes++; } }
     int W = 1200, H = 1200; GLuint tex = makeTexture(W, H, GL_RGBA8, GL_NEAREST), fbo = makeTarget(tex), rb; glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, W, H); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
-    TextPanel options, hints; options.init(1200, 860); hints.init(1400, 200); Settings set; Menu menu;
-    hints.begin(0, 0, 0, 0); hints.text(30, 30, 60, 0x9FE8D4, "A: O confirm   B: X   X: []   Y: /\\"); hints.end(); viewer.hints = &hints;
-    if (getenv("SHOW_MENU")) { menu.open = true; if (atoi(getenv("SHOW_MENU")) == 2) menu.showControls(); menu.draw(options, set); viewer.front = &options; }
+    TextPanel options; options.init(1200, 960); Settings set; Menu menu;
+    viewer.initText(); viewer.guide.lesson = getenv("LESSON") ? atoi(getenv("LESSON")) : 99;
+    if (getenv("SHOW_MENU")) { menu.open = true; if (atoi(getenv("SHOW_MENU")) == 2) menu.showControls(); menu.draw(options, set); viewer.front = &options; viewer.optionsOpen = true; }
     for (int i = 0; i < 90; i++) { now += 0.0139; rig.sample(t, now); viewer.begin(now, t); }
     for (int eye = 0; eye < 2; eye++) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, W, H); Pose e = t.head * Pose{{}, {eye ? 0.032f : -0.032f, 0, 0}}; viewer.eye(e, {-0.87f, 0.87f, 0.87f, -0.87f}); glBindFramebuffer(GL_FRAMEBUFFER, fbo); char name[300]; snprintf(name, sizeof name, "%s_eye%d.ppm", argv[2], eye); save(name, W, H); }
     printf("scenes %d, 2D frames %u, 2D draws %u, copies %u, texture layers %u, decodes %u, GL error %x\n", scenes, gpu.frames, gpu.draws, gpu.syncs, world.layersUsed, world.decodes, glGetError());

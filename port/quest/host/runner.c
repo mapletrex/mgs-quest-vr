@@ -11,7 +11,7 @@
 static FILE *dump; static void Dump(uint32_t kind, const void *a, uint32_t n) { if (dump) { uint32_t h[2] = {kind, n}; fwrite(h, 8, 1, dump); if (a) fwrite(a, n, 1, dump); } }
 static unsigned layer_count, scene_count; static VrScene last;
 /* A pretend player (test/script.cpp) moves the headset and controllers; without it the pad is idle. */
-__attribute__((weak)) void script_input(VrInput *o) { memset(o, 0, sizeof *o); o->enabled = 1; o->move = o->body = -1; }
+__attribute__((weak)) void script_input(VrInput *o) { memset(o, 0, sizeof *o); o->enabled = 1; o->push = -1; }
 __attribute__((weak)) void script_scene(const VrScene *s) {}
 __attribute__((weak)) void script_pad(HostPad *o) {}
 __attribute__((weak)) const void *script_tracked(uint32_t *n) { return 0; }

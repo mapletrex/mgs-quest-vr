@@ -1,12 +1,27 @@
 #include "view.h"
 static V3 flatten(V3 v) { return {v.x, 0, v.z}; }
-/* On the back of the forearm, readable when you raise your hand as if checking a watch. */
-static Pose wristPose(float side) { Quat face{-std::sin(0.7854f), 0, 0, std::cos(0.7854f)}, turn{0, 0, std::sin(0.7854f * side), std::cos(0.7854f * side)}; return {face * turn, {0, 0.032f, 0.085f}}; }
+static Quat fromAxes(V3 x, V3 y, V3 z) { float w = std::sqrt(std::max(0.f, 1 + x.x + y.y + z.z)) / 2; if (w > 0.05f) return {(y.z - z.y) / (4 * w), (z.x - x.z) / (4 * w), (x.y - y.x) / (4 * w), w};
+    if (x.x >= y.y && x.x >= z.z) { float s = std::sqrt(1 + x.x - y.y - z.z) * 2; return {s / 4, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s}; } if (y.y >= z.z) { float s = std::sqrt(1 + y.y - x.x - z.z) * 2; return {(y.x + x.y) / s, s / 4, (z.y + y.z) / s, (z.x - x.z) / s}; } float s = std::sqrt(1 + z.z - x.x - y.y) * 2; return {(z.x + x.z) / s, (z.y + y.z) / s, s / 4, (x.y - y.x) / s}; }
+/* The radar sits on the back of the forearm like a watch, just above the wrist. */
+static Pose watchPose(const RigFrame &f, const Body &b, int h, float thick) {
+    V3 arm = normalize(b.elbow[h] - b.wrist[h]), back = V3{f.bone[h].m[0], f.bone[h].m[4], f.bone[h].m[8]} * (h ? -1.f : 1.f); back = normalize(back - arm * dot(back, arm)); V3 x = arm * (h ? 1.f : -1.f);
+    Pose w{fromAxes(x, cross(back, x), back), (b.wrist[h] + arm * 62 + back * (thick * 1.3f + 8)) * 0.001f}; return inverse(f.worldFromStage) * w; }
 static Pose levelPose(const Pose &head, float distance, float drop) {      /* upright, in front of you, facing you */
     float a = headingOf(rotate(head.q, {0, 0, -1})); V3 d{std::sin(a), 0, std::cos(a)}; return {yawQuat(a + 3.14159265f), head.p + d * distance + V3{0, -drop, 0}}; }
+void Viewer::initText() { for (auto &l : label) l.init(640, 352); prompt.init(1200, 176); textReady = true; }
+/* A button chip and what it does. */
+static float chip(TextPanel &p, float x, float y, float size, const Hint &h) {
+    bool letter = h.key.size() == 1; float w = p.width(size, h.key) + size * (letter ? 0.55f : 0.5f); p.box(x, y - 2, w, size + 6, h.hot ? 0xFFC44D : 0x3FE0B0, 1); p.text(x + (w - p.width(size, h.key)) / 2, y + 1, size, 0x04110E, h.key); return x + w + size * 0.4f; }
+void Viewer::paint() {
+    for (int h = 0; h < 2; h++) if (guide.hand[h] != labelText[h]) { labelText[h] = guide.hand[h]; TextPanel &p = label[h]; p.begin(0, 0, 0, 0); float y = 6; for (auto &l : labelText[h]) { size_t n = l.text.size(); float size = 38; float key = p.width(size, l.key) + size * 0.95f; if (key + n * size * 0.5f > p.w - 14) size = std::max(24.f, size * (p.w - 14) / (key + n * size * 0.5f)); p.box(0, y - 4, (float)p.w, 50, 0x04110E, 0.72f); float x = chip(p, 6, y, size, l); p.text(x, y + 1, size, l.hot ? 0xFFE9BD : 0xE6FFF6, l.text); y += 56; } p.end(); }
+    if (!(guide.prompt == promptText) || guide.title != titleText) { if (!guide.prompt.text.empty()) { promptText = guide.prompt; titleText = guide.title; TextPanel &p = prompt; p.begin(0, 0, 0, 0); float size = 58, key = p.width(size, promptText.key) + size * 0.95f, full = key + p.width(size, promptText.text); if (full > p.w - 60) { size *= (p.w - 60) / full; full = p.w - 60.f; }
+            float x = (p.w - full) / 2, y = titleText.empty() ? 56.f : 84.f; float top = titleText.empty() ? y - 16 : 10; p.box(x - 24, top, full + 48, y + size + 20 - top, 0x04110E, 0.8f); if (!titleText.empty()) p.text((p.w - p.width(34, titleText)) / 2, 16, 34, 0x7FD9C0, titleText); x = chip(p, x, y, size, promptText); p.text(x, y + 1, size, 0xF2FFFA, promptText.text); p.end(); } } }
+Pose Viewer::besideHand(int h) const {                          /* above the hand, turned to face you */
+    V3 eye = t.head.p, side = rotate(t.head.q, {h ? 1.f : -1.f, 0, 0}); side.y = 0; side = normalize(side); V3 at = t.grip[h].p + side * 0.075f + V3{0, 0.115f + (f.firstPerson ? f.handShift[h] : 0), 0}, to = normalize(eye - at); float a = headingOf(to), up = std::asin(clampf(to.y, -1, 1)); return {yawQuat(a) * Quat{std::sin(-up / 2), 0, 0, std::cos(-up / 2)}, at}; }
 void Viewer::begin(double now, const Tracked &tracked) {
     float dt = last > 0 ? clampf(float(now - last), 0, 0.1f) : 0; last = now; t = tracked; f = rig->frame(now); haveScreen = gpu->latestScreen(screen); haveHud = gpu->latestHud(hud); world->smooth = rig->settings.smoothTextures;
-    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd);
+    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; }
+    haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd, body);
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
     change = std::max(0.f, change - dt / 0.35f);                            /* short dip to black when switching views */
     if (!placed && t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); panel = levelPose(t.head, 1.6f, 0.12f); placed = true; }
@@ -18,6 +33,9 @@ void Viewer::begin(double now, const Tracked &tracked) {
     if (off < 0.05f) following = false;
     if (following) { V3 dir = normalize(lerp(flatten(panel.p - t.head.p), flatten(want.p - t.head.p), clampf(dt * 5, 0, 1))); float a = std::atan2(dir.x, dir.z); panel = {yawQuat(a + 3.14159265f), t.head.p + dir * 1.6f + V3{0, -0.12f, 0}}; }
     else { V3 dir = normalize(flatten(panel.p - t.head.p)); V3 p = t.head.p + dir * 1.6f + V3{0, -0.12f, 0}; panel.p = lerp(panel.p, p, clampf(dt * 8, 0, 1)); }
+    if (textReady) { guide.update(f, t, rig->settings, optionsOpen, prompts && gameRunning && first, now); paint(); V3 look = rotate(t.head.q, {0, 0, -1}); int m = rig->main();
+        for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
+        promptAlpha += ((guide.prompt.text.empty() || optionsOpen ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
     /* Leaning through a wall must not show the other side. */
     float target = 0; if (first) { if (f.outside > 0.55f || world->headBlocked(f.body, head)) target = 1; } dark += (target - dark) * clampf(dt / 0.08f, 0, 1); }
 void Viewer::eye(const Pose &e, const Fov &fov) {
@@ -27,22 +45,25 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     else if (gameRunning && f.flags & VR_LOADING && !front) {}               /* between areas: stay dark rather than flash the big screen */
     else { world->drawRoom(stage);
         if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = p.w * screen.shape; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
-        if (gameRunning && hints && !front) { Panel p; p.tex = hints->tex; p.w = 1.9f; p.h = p.w * hints->h / hints->w; p.u1 = 1; p.v1 = 1; world->drawPanel(stage, toMat(theatre * Pose{{-0.13f, 0, 0, 0.9915f}, {0, -1.58f, 0.25f}}), p); } }
-    for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawHand(stage, toMat(t.grip[i]), i == m && first ? std::max(t.squeeze[i], 0.75f) : t.squeeze[i], t.trigger[i], t.touch[i] || t.primary[i] ? 0.8f : 0.2f, i == 0);
+        }
+    if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawController(stage, toMat(t.grip[i]), t.trigger[i], i == 0);      /* in first person your hands are part of the world */
     if (first && haveHud && hud.on) {
-        bool menus = t.squeeze[0] > 0.5f || t.squeeze[1] > 0.5f; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
+        bool menus = f.weaponsOpen || f.itemsOpen; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
         const float W = 1.36f, H = W * 0.75f; auto part = [&](float x0, float y0, float x1, float y1) { Panel q = p; q.u0 = x0 / 320; q.u1 = x1 / 320; q.v0 = y0 / 240; q.v1 = y1 / 240; q.w = W * (q.u1 - q.u0); q.h = H * (q.v1 - q.v0); q.curve = 0; Pose at = panel * Pose{{}, {((q.u0 + q.u1) / 2 - 0.5f) * W, (0.5f - (q.v0 + q.v1) / 2) * H, 0}}; world->drawPanel(stage, toMat(at), q); };
         bool wrist = rig->settings.wristRadar && t.handValid[o] && !menus;
         if (wrist) {                                       /* the radar moves to your wrist, like a watch */
             part(0, 0, RX - RW, RY + RH); part(RX + RW, 0, 320, RY + RH); part(RX - RW, 0, RX + RW, RY - RH); part(0, RY + RH, 320, 240);
-            if (f.flags & VR_RADAR_ON) { float s = o == 0 ? 1.f : -1.f; Panel r = p; r.curve = 0; r.onTop = false; bool map = f.flags & VR_RADAR_MAP; float hw = map ? 34 : RW, hh = map ? 34 : RH;
+            if (f.flags & VR_RADAR_ON) { Panel r = p; r.curve = 0; r.onTop = false; bool map = f.flags & VR_RADAR_MAP; float hw = map ? 34 : RW, hh = map ? 34 : RH;
                 r.u0 = (RX - hw) / 320; r.u1 = (RX + hw) / 320; r.v0 = (RY - hh) / 240; r.v1 = (RY + hh) / 240; r.w = 0.0011f * 2 * hw; r.h = 0.0011f * 2 * hh;
-                Pose at = t.grip[o] * wristPose(s);
+                Pose at = watchPose(f, world->body, o, clampf(f.thick, 30, 75));
                 if (map) { Quat q = f.worldFromStage.q * at.q; V3 d = flatten(rotate(q, {0, 1, 0})) + flatten(rotate(q, {0, 0, -1})); r.dialX = RX; r.dialY = RY; r.dialR = 34; r.turn = headingOf(d); }   /* the map lines up with the real directions around you */
                 world->drawPanel(stage, toMat(at), r); } }
         else part(0, 0, 320, 240); }
     uint32_t fade = gpu->fade.load(); if (first && fade) world->drawTint((int)(fade >> 24) - 1, (fade >> 16 & 255) / 255.f, (fade >> 8 & 255) / 255.f, (fade & 255) / 255.f, 1);
     if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.9f);
     float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); 
+    auto words = [&](TextPanel &tp, const Pose &at, float w, float used, float a) { Panel p; p.tex = tp.tex; p.v1 = used; p.w = w; p.h = w * tp.h * used / tp.w; p.alpha = a; p.onTop = true; world->drawPanel(stage, toMat(at), p); };
+    if (textReady && promptAlpha > 0.02f && first && !front) { V3 d = normalize(flatten(panel.p - t.head.p)); float a = headingOf(d); words(prompt, {yawQuat(a + 3.14159265f) * Quat{std::sin(-0.07f), 0, 0, std::cos(-0.07f)}, t.head.p + d * 1.2f + V3{0, -0.20f, 0}}, 1.0f, 1, promptAlpha); }
     if (front) { Panel p; p.tex = front->tex; p.w = 1.15f; p.h = p.w * front->h / front->w; p.u1 = p.v1 = 1; p.onTop = true; world->drawPanel(stage, toMat(menuAt), p);
-        for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawHand(stage, toMat(t.grip[i]), t.squeeze[i], t.trigger[i], 0.4f, i == 0); } }
+        if (first) for (int i = 0; i < 2; i++) if (t.handValid[i]) world->drawController(stage, toMat(t.grip[i]), t.trigger[i], i == 0); }
+    if (textReady) for (int h = 0; h < 2; h++) if (labelAlpha[h] > 0.02f && t.handValid[h]) { float used = std::min(1.f, (labelText[h].size() * 56 + 4.f) / label[h].h); words(label[h], besideHand(h), 0.185f, used, labelAlpha[h] * 0.95f); } }

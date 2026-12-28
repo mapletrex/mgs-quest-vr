@@ -4,17 +4,32 @@ A native, standalone Quest 3 VR version of *Metal Gear Solid: Integral* for peop
 head and hand tracking, no emulator. The game's own code runs as arm64; this repository replaces its camera, controls,
 drawing, sound output and disc access.
 
-**State:** the whole app runs from start to play in tests with a pretend headset and a made-up level (see *Tests*).
-It has not yet been run on a real Quest or with a real disc.
+**State:** version 0.2 started and played on a real Quest 3 with a real disc. Version 0.3 replaces the movement, controls
+and hands; it has been tested with a pretend headset and made-up levels only.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
 ## In the headset
-- **First person** whenever you control Snake. Your real steps move him through the game's own collision checks.
-- **Weapons follow your hand.** Rest a finger on the trigger to raise the pistol and its laser, pull to shoot. Grenades fly as you throw them. The FAMAS steadies with your second hand.
-- **Real gestures:** crouch, punch, hand to ear for the Codec. The radar is a dial on your wrist and lines up with the world.
+You move, and the character moves with you: at once, in any direction, at the headset's full rate. The game's animations no
+longer steer. Its walls, guards' hearing and running speed still count.
+
+| | Right-handed (swap sides for left-handed) |
+|---|---|
+| Left stick | Walk. A soft push is silent, all the way is a run |
+| Right stick | Turn. Down: crouch, again: lie down. Up: get up |
+| Right trigger | Shoot, throw, place, punch. Resting a finger on it raises the pistol |
+| A | Use what is in front of you, climb, knock, set off charges |
+| B / Y | Tap: weapon / item away and back. Hold: choose with that hand's stick |
+| X | Codec (or hand to ear and trigger) |
+| Grips | Grab a guard who is within reach; squeeze again to choke |
+| Menu | Tap: pause. Hold: options |
+
+- **By hand:** crouch, lie down, lean and step for real; punch; rap on walls; swing to throw. The FAMAS steadies with your second hand.
+- **Your arms are the game's own model**, read from your disc, with each palm on the middle of yours and the elbows worked out from there. The body is under you too (optional).
+- **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
+- **Radar** on the back of the forearm; its map lines up with the world.
 - **Big screen** for movies, cutscenes, Codec, scopes, and the scenes with controls of their own (rappel, jeep, torture, last fight).
-- Hold **Menu** for options and the list of controls. Files live in `/sdcard/MGSVR`: `saves/`, `settings.txt`, `log.txt`.
+- Files live in `/sdcard/MGSVR`: `saves/`, `settings.txt`, `log.txt`.
 
 Discs: put `Disc 1 .bin` and `Disc 2 .bin` (SLPM-86247 and SLPM-86248), unpacked or zipped, in the headset's Download folder.
 
@@ -23,7 +38,7 @@ Discs: put `Disc 1 .bin` and `Disc 2 .bin` (SLPM-86247 and SLPM-86248), unpacked
 |---|---|
 | `port/quest/image/` | Runs inside the game: start-up, system calls, scene capture and VR hooks (`vr.c`) |
 | `port/quest/host/` | Loads the game part anywhere below 4 GB; test runner |
-| `port/quest/vr/` | Drawing (`world`, `gpu2d`, `view`), head and hand control (`rig`), options, disc finder |
+| `port/quest/vr/` | Drawing (`world`, `gpu2d`, `view`), movement and controls (`rig`), arms and body (`body`), button hints (`guide`), options, disc finder |
 | `port/quest/app/` | The Android/OpenXR app |
 | `port/quest/test/` | Made-up levels, scripted player, pretend headset, unit checks |
 | `app/`, `port/host`, `port/runtime`, `tools/build_game.sh` | Earlier experiments: hand-tracking test and first arm64 build |
@@ -46,6 +61,6 @@ through a pixel-exact PS1 video chip replacement and becomes the status display 
 - `port/quest/test/script.cpp` plays them (walk, shoot, crouch, throw...); `replay.cpp` draws the result to pictures.
 - `tools/fake_headset.sh` builds the unmodified app against a pretend OpenXR headset.
 - `tools/run_unit_tests.py` runs Re:Integral's tests on arm64, with `GPU_ROOT` against this 2D renderer.
-- `port/quest/test/unit.cpp` checks movement math, options and the disc finder.
+- `port/quest/test/unit.cpp` checks movement, controls, arms, hints, options and the disc finder.
 
 Never commit disc images, `third_party/`, `build/`, or a packaged app. Credits: [THIRD_PARTY.md](THIRD_PARTY.md).

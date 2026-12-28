@@ -2,8 +2,10 @@
  * the headset asks for 72 or more, so models are blended between the last two scenes. */
 #pragma once
 #include "../vr_shared.h"
+#include "body.h"
 #include "gpu2d.h"
 #include "vmath.h"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -17,9 +19,10 @@ public:
     void initRender();                                                     /* render context */
     void submit(const VrScene &s, Gpu2D &gpu, double now);                 /* game thread */
     /* Everything below belongs to the render thread. held: matrix for the item in the right hand, or null. */
-    bool begin(double now, const float *held, V3 headWorld, V3 headForward);
+    bool begin(double now, const float *held, V3 headWorld, V3 headForward, const BodyDrive &drive);
     void draw(const EyeView &v, float brightness);
-    void drawHand(const EyeView &v, const M4 &model, float grip, float trigger, float thumb, bool left);
+    void drawController(const EyeView &v, const M4 &model, float trigger, bool left);      /* menus and big screen */
+    std::atomic<bool> showBody{true}; Body body;
     void drawPanel(const EyeView &v, const M4 &model, const Panel &p);
     void drawTint(int mode, float r, float g, float b, float a);
     void drawVignette(const EyeView &v, float amount);
@@ -29,11 +32,11 @@ public:
 private:
     struct GVert { int16_t x, y, z; uint16_t part; uint8_t u, v, r, g, b, flags; uint16_t layer; };
     struct FxVert { float x, y, z; uint8_t u, v, r, g, b, flags; uint16_t layer; };
-    struct Frame { VrScene head; double time; std::vector<VrPart> parts; std::vector<GVert> verts; std::vector<uint32_t> opaque, opaqueTwoSided, blended; std::vector<VrEffect> effects; std::vector<uint16_t> effectLayer; std::vector<V3> walls; V3 light{1, 1, 1}; std::unordered_map<uint64_t, int> index; };
+    struct Frame { VrScene head; double time; std::vector<VrPart> parts; std::vector<GVert> verts; std::vector<uint32_t> opaque, opaqueTwoSided, blended; std::vector<VrEffect> effects; std::vector<uint16_t> effectLayer; std::vector<V3> walls; int player0 = -1, playerN = 0; std::unordered_map<uint64_t, int> index; };
     struct Layer { uint32_t key = ~0u, used = 0; uint64_t rev = ~0ull; };
     int layerFor(uint16_t tpage, uint16_t clut, bool stp, Gpu2D &gpu); void decode(int layer, uint16_t tpage, uint16_t clut, bool stp, Gpu2D &gpu);
     std::shared_ptr<Frame> pending, previous, current, uploaded; std::mutex lock; GLsync fence = nullptr;
-    GLuint array = 0, prog = 0, fxProg = 0, handProg = 0, panelProg = 0, tintProg = 0, vignetteProg = 0, roomProg = 0, vao = 0, vbo = 0, ibo = 0, fxVao = 0, fxVbo = 0, handVao = 0, handVbo = 0, quadVao = 0, partTex = 0;
-    Layer layers[LAYERS]; std::unordered_map<uint32_t, int> lookup; uint32_t clock = 0; std::vector<uint32_t> page; int handCount = 0;
-    int nOpaque = 0, nTwoSided = 0, nBlended = 0, nFx = 0, nFxSub = 0; std::vector<float> matrices; V3 handLight{1, 1, 1}; double lastBegin = 0; float clockTime = 0;
+    GLuint array = 0, prog = 0, fxProg = 0, padProg = 0, panelProg = 0, tintProg = 0, vignetteProg = 0, roomProg = 0, vao = 0, vbo = 0, ibo = 0, fxVao = 0, fxVbo = 0, padVao = 0, padVbo = 0, quadVao = 0, partTex = 0;
+    Layer layers[LAYERS]; std::unordered_map<uint32_t, int> lookup; uint32_t clock = 0; std::vector<uint32_t> page; int padCount = 0;
+    int nOpaque = 0, nTwoSided = 0, nBlended = 0, nFx = 0, nFxSub = 0; std::vector<float> matrices; double lastBegin = 0; float clockTime = 0;
 };

@@ -92,6 +92,8 @@ static void SnakeScene(void) {
         motions.data[0] = 850; motions.data[1] = motions.data[2] = 0;                       /* height, no travel */
         { u_short *w = &motions.data[8]; int bit = 12; w[0] = 0x111; for (int i = 0; i < 14; i++, bit += 11) w[bit / 16] |= 15 << (bit % 16), w[bit / 16 + 1] |= (15 << (bit % 16)) >> 16; }
         for (int m = 0; m < 400; m++) { u_short *t = &motions.table[m * 18]; t[0] = 30; t[1] = 0; for (int j = 0; j < 16; j++) t[2 + j] = 8; }
+        motions.data[40] = 850; motions.data[41] = 0x0800; motions.data[42] = 0; { u_char *b = (u_char *)&motions.data[42]; for (int i = 0; i < 32; i++) b[i] = 100; }      /* running: 100 mm forward a tick */
+        motions.table[8 * 18 + 1] = motions.table[10 * 18 + 1] = motions.table[36 * 18 + 1] = 40;
         Cache("snake", 'o', &motions.oar);
         GM_Vitality = 800; GM_VitalityMax = 1024; GM_Weapon = vr_test_weapon; GM_Weapons[WP_Socom] = 24; for (int i = 1; i < 10; i++) { GM_Weapons[i] = 40; GM_WeaponsMax[i] = 50; } GM_WeaponsMax[WP_Socom] = 25; GM_Magazine = 12; GM_MagazineMax = 12; GM_Item = IT_None; GM_SilencerFlag = -1; GM_WeaponChanged = 1;
         for (int i = 0; i < 6; i++) { d = Begin(1); Box(d, d->models, -400, 0, -400, 400, 800, 400, 102, 0); DG_OBJS *o = Add(d, 1); o->world.t[0] = i * 1400 - 3400; o->world.t[2] = 700 + (i & 1) * 1200; }    /* crates all the way round, also far outside the PS1 view */

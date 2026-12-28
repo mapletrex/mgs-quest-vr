@@ -21,7 +21,7 @@ struct App {
     android_app *android = nullptr; JNIEnv *env = nullptr; EGLDisplay display{}; EGLConfig config{}; EGLContext context{}, gameContext{}; EGLSurface surface{}, gameSurface{};
     XrInstance instance{}; XrSystemId system{}; XrSession session{}; XrSpace space{}; XrSessionState state = XR_SESSION_STATE_UNKNOWN; bool running = false, quit = false, floorSpace = false; std::vector<std::string> have;
     Eye eye[2]; XrActionSet set{}; XrAction gripPose{}, aimPose{}, stick{}, trigger{}, triggerTouch{}, squeeze{}, stickClick{}, primary{}, secondary{}, menu{}, haptic{}; XrPath hand[2]{}; XrSpace gripSpace[2]{}, aimSpace[2]{};
-    Viewer viewer; TextPanel panel, hints; std::string shown; bool asked = false, started = false, hush = false; double nextCheck = 0, rumbleAt = 0;
+    Viewer viewer; TextPanel panel; std::string shown; double nextNote = 0; bool asked = false, started = false, hush = false; double nextCheck = 0, rumbleAt = 0;
     bool has(const char *n) const { for (auto &e : have) if (e == n) return true; return false; } };
 
 /* --- Android bits --- */
@@ -51,8 +51,8 @@ static bool initActions(App &a) {
     xrStringToPath(a.instance, "/user/hand/left", &a.hand[0]); xrStringToPath(a.instance, "/user/hand/right", &a.hand[1]);
     auto make = [&](XrAction &out, const char *name, const char *label, XrActionType type) { XrActionCreateInfo i{XR_TYPE_ACTION_CREATE_INFO}; strcpy(i.actionName, name); strcpy(i.localizedActionName, label); i.actionType = type; i.countSubactionPaths = 2; i.subactionPaths = a.hand; return xrCreateAction(a.set, &i, &out); };
     CHECK(make(a.gripPose, "hand", "Hand", XR_ACTION_TYPE_POSE_INPUT)); CHECK(make(a.aimPose, "aim", "Aim", XR_ACTION_TYPE_POSE_INPUT)); CHECK(make(a.stick, "stick", "Move and turn", XR_ACTION_TYPE_VECTOR2F_INPUT)); CHECK(make(a.trigger, "trigger", "Fire", XR_ACTION_TYPE_FLOAT_INPUT));
-    CHECK(make(a.triggerTouch, "raise", "Raise weapon", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.squeeze, "grip", "Items and weapons", XR_ACTION_TYPE_FLOAT_INPUT)); CHECK(make(a.stickClick, "quick", "Quick change", XR_ACTION_TYPE_BOOLEAN_INPUT));
-    CHECK(make(a.primary, "primary", "Action", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.secondary, "secondary", "Crouch", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.menu, "menu", "Pause and options", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.haptic, "buzz", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT));
+    CHECK(make(a.triggerTouch, "raise", "Raise weapon", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.squeeze, "grip", "Grab", XR_ACTION_TYPE_FLOAT_INPUT)); CHECK(make(a.stickClick, "quick", "Select on the big screen", XR_ACTION_TYPE_BOOLEAN_INPUT));
+    CHECK(make(a.primary, "primary", "Action", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.secondary, "secondary", "Weapons and items", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.menu, "menu", "Pause and options", XR_ACTION_TYPE_BOOLEAN_INPUT)); CHECK(make(a.haptic, "buzz", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT));
     std::vector<XrActionSuggestedBinding> b; auto bind = [&](XrAction act, const char *path) { XrPath p; if (XR_SUCCEEDED(xrStringToPath(a.instance, path, &p))) b.push_back({act, p}); };
     for (int h = 0; h < 2; h++) { std::string u = h ? "/user/hand/right" : "/user/hand/left"; auto on = [&](XrAction act, const char *p) { bind(act, (u + p).c_str()); };
         on(a.gripPose, "/input/grip/pose"); on(a.aimPose, "/input/aim/pose"); on(a.stick, "/input/thumbstick"); on(a.trigger, "/input/trigger/value"); on(a.triggerTouch, "/input/trigger/touch"); on(a.squeeze, "/input/squeeze/value"); on(a.stickClick, "/input/thumbstick/click"); on(a.haptic, "/output/haptic");
@@ -115,15 +115,16 @@ static void sessionStarted(App &a) {
 static void look(App &a, const Tracked &t, double now) {
     Stage st = shared.stage; bool changed = shared.menu.update(t, shared.settings, now);
     if (changed) saveSettings(shared.settings, shared.home + "/settings.txt");
-    shared.rig.set(shared.settings, shared.menu.menuTap()); a.viewer.vignette = shared.settings.vignette; a.viewer.gameRunning = st == Stage::Running || st == Stage::Stopped;
+    shared.rig.set(shared.settings, shared.menu.menuTap()); a.viewer.vignette = shared.settings.vignette; a.viewer.labels = shared.settings.labels; a.viewer.prompts = shared.settings.prompts; a.viewer.optionsOpen = shared.menu.open; shared.world.showBody = shared.settings.showBody; a.viewer.gameRunning = st == Stage::Running || st == Stage::Stopped;
     if (!a.started && now > a.nextCheck) { a.nextCheck = now + 0.5;
-        if (storageAllowed(a)) { a.started = true; mkdir(shared.home.c_str(), 0755); loadSettings(shared.settings, shared.home + "/settings.txt"); shared.menu.dirty = true; loadImage(a); startGame(a.display, a.gameContext, a.gameSurface, {"/sdcard/Download", shared.home, "/sdcard/Documents", "/sdcard/Android/data/com.mapletrex.mgsvr/files"}); }
+        if (storageAllowed(a)) { a.started = true; mkdir(shared.home.c_str(), 0755); loadSettings(shared.settings, shared.home + "/settings.txt"); a.viewer.guide.lesson = shared.settings.lesson; shared.menu.dirty = true; loadImage(a); startGame(a.display, a.gameContext, a.gameSurface, {"/sdcard/Download", shared.home, "/sdcard/Documents", "/sdcard/Android/data/com.mapletrex.mgsvr/files"}); }
         else { if (!a.asked) { a.asked = true; askStorage(a); } shared.say(Stage::NeedPermission, "Please allow access to files.\n\nThe app needs it to read your game discs\nand to keep your saved games."); } }
     if (t.primary[0] || t.primary[1]) shared.startTap = true;
     if (shared.menu.open) { if (shared.menu.dirty) { shared.menu.draw(a.panel, shared.settings); a.shown.clear(); } a.viewer.front = &a.panel; }
     else if (st != Stage::Running) { std::string m = shared.said(); if (m != a.shown) { a.shown = m; a.panel.begin(0.015f, 0.05f, 0.045f, 0.94f); a.panel.box(0, 0, (float)a.panel.w, 5, 0x3FE0B0, 1); float y = 60; size_t i = 0; while (i <= m.size()) { size_t e = m.find('\n', i); if (e == std::string::npos) e = m.size(); a.panel.text(60, y, 44, 0xE6FFF6, m.substr(i, e - i)); y += 54; i = e + 1; } a.panel.end(); shared.menu.dirty = true; } a.viewer.front = &a.panel; }
     else a.viewer.front = nullptr;
-    a.viewer.hints = shared.settings.buttonHints ? &a.hints : nullptr;
+    if (a.started && a.viewer.guide.lesson != shared.settings.lesson) { shared.settings.lesson = a.viewer.guide.lesson; saveSettings(shared.settings, shared.home + "/settings.txt"); shared.menu.dirty = true; }      /* the walkthrough goes on where it stopped */
+    if (now > a.nextNote && st == Stage::Running) { a.nextNote = now + 5; RigFrame f = shared.rig.frame(now); vrLog("[play] flags %x ask %x weapon %d item %d stance %d/%d at %.2f %.2f %.2f speed %.2f sticks %.2f %.2f / %.2f %.2f grips %.2f %.2f head %.2f", f.flags, f.ask, f.weapon, f.item, f.bodyStance, f.stance, f.body.x, f.body.y, f.body.z, length(f.travel), t.stickX[0], t.stickY[0], t.stickX[1], t.stickY[1], t.squeeze[0], t.squeeze[1], t.head.p.y); }      /* for finding out what went wrong */
     /* vibration: weapon kick and hits from what happened, everything else from the game's own rumble */
     bool both = false; float p = shared.rig.takePulse(both); int m = shared.rig.main(); if (p > 0) { buzz(a, m, p, 0.06f); if (both) buzz(a, 1 - m, p, 0.12f); a.rumbleAt = now + 0.06; }
     float r = shared.paused ? 0 : shared.rumble.load(); if (r > 0.02f && now >= a.rumbleAt) { a.rumbleAt = now + 0.045; buzz(a, 0, r * 0.6f, 0.06f); buzz(a, 1, r * 0.6f, 0.06f); } }
@@ -158,9 +159,8 @@ static void events(App &a) {
 void android_main(android_app *android) {
     static App a; a.android = android; android->activity->vm->AttachCurrentThread(&a.env, nullptr); shared.home = "/sdcard/MGSVR"; setpriority(PRIO_PROCESS, 0, -8);
     bool ok = initEgl(a) && initXr(a);
-    if (ok) { shared.world.initRender(); a.viewer.init(&shared.gpu, &shared.world, &shared.rig); a.panel.init(1200, 860); a.hints.init(1500, 190);
-        a.hints.begin(0, 0, 0, 0); a.hints.text(20, 10, 54, 0x9FE8D4, "A: Circle / confirm   B: Cross   X: Square"); a.hints.text(20, 70, 54, 0x9FE8D4, "Y: Triangle   Left stick click: Select"); a.hints.text(20, 130, 44, 0x5F9E90, "Menu button: tap = Start, hold = options"); a.hints.end();
-        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; }
+    if (ok) { shared.world.initRender(); a.viewer.init(&shared.gpu, &shared.world, &shared.rig); a.panel.init(1200, 960); a.viewer.initText();
+        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; shared.menu.onPractice = [] { a.viewer.guide.lesson = 0; }; }
     else { vrLog("startup failed"); ANativeActivity_finish(android->activity); }
     while (!android->destroyRequested) {
         int ev; android_poll_source *src = nullptr; int timeout = ok && a.running ? 0 : 50; while (ALooper_pollOnce(timeout, nullptr, &ev, (void **)&src) >= 0) { if (src) src->process(android, src); timeout = 0; }

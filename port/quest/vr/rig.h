@@ -4,11 +4,12 @@
 #include "../vr_shared.h"
 #include "vmath.h"
 #include <mutex>
-struct Tracked {                                  /* one sample, in the play-space's own coordinates (metres, floor at 0) */
+struct Tracked {                                  /* one sample, in the play-space's own coordinates (metres, floor at 0); hands: 0 left, 1 right */
     bool headValid = false; Pose head; bool handValid[2] = {false, false}; Pose grip[2], aim[2]; V3 velocity[2];
     float stickX[2] = {}, stickY[2] = {}, trigger[2] = {}, squeeze[2] = {}; bool touch[2] = {}, stickClick[2] = {}, primary[2] = {}, secondary[2] = {}, menu = false; };
-struct RigSettings { bool snapTurn = true; float snapDegrees = 30, turnSpeed = 120; bool leftHanded = false, wristRadar = true, smoothTextures = true, gestures = true, bigScreen = false; float seatedEye = 1.65f, heightOffset = 0, weaponPitch = 0; };
-struct RigFrame { bool haveScene = false, firstPerson = false, heldValid = false; Pose worldFromStage; float held[12] = {}; float outside = 0, motion = 0; V3 body; uint32_t flags = 0; };
+struct RigSettings { bool snapTurn = true; float snapDegrees = 30, turnSpeed = 120; bool leftHanded = false, wristRadar = true, smoothTextures = true, gestures = true, bigScreen = false, moveByHand = false, secondPort = false; float seatedEye = 1.65f, heightOffset = 0, weaponPitch = 0, handPitch = 0, speed = 1; };
+struct M34 { float m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; };        /* row-major 3x4, millimetres, like the game's */
+struct RigFrame { bool haveScene = false, firstPerson = false, heldValid = false; Pose worldFromStage; float held[12] = {}; bool boneValid[2] = {false, false}; M34 bone[2]; float outside = 0, motion = 0, headYaw = 0, handShift[2] = {0, 0}; V3 body, travel; uint32_t flags = 0, ask = 0; bool weaponsOpen = false, itemsOpen = false, scope = false; float thick = 50; int stance = 0, bodyStance = 0, weapon = -1, item = -1, ammo = 0; };
 /* The game's ticks arrive a few milliseconds early or late. Motion is blended along this steadier clock so it does not shake. */
 struct TickClock { double at = 0, step = 1 / 30.0; int n = 0;
     double tick(double now) { double d = now - last; last = now; if (n && d > 0.008 && d < 0.1) step += (d - step) * 0.05; double guess = at + step, err = now - guess; if (!n++ || std::fabs(err) > 0.025) at = now; else at = guess + err * 0.12; return at; }
@@ -20,19 +21,24 @@ public:
     void sample(const Tracked &t, double now);                 /* render thread, every headset frame */
     RigFrame frame(double now);                                /* render thread */
     void input(VrInput &out);                                  /* game thread, start of each game tick */
-    void pad(HostPad &out);                                    /* game thread */
+    void pad(HostPad &out);                                    /* game thread: the plain gamepad used on the big screen */
     void scene(const VrScene &s, double now);                  /* game thread, end of each game tick */
     void recenter();
     float takePulse(bool &both);                               /* haptic kick, 0..1: weapon hand, or both when hurt */
     int main() const { return settings.leftHanded ? 0 : 1; }
+    VrScene last{};                                            /* newest scene header; arrays are not valid here */
 private:
-    struct Key { V3 snake, anchor; double time = 0; };
-    std::mutex lock; Tracked t; VrScene last{}; bool have = false, fp = false, wantAlign = true; Key a, b;
-    float motion = 0, yaw = 0, turnLatch = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0; double sampled = 0; bool byBody = false, start = false;
-    int crossPulse = 0, circlePulse = 0, selectPulse = 0, cool = 0, readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0; bool wasPulled = false;
-    float steerYaw = 0, steerPitch = 0; bool steering = false; float pulse = 0, hurt = 0; uint32_t buttons = 0;
+    std::mutex lock; Tracked t; bool have = false, fp = false, wantAlign = true, start = false;
+    /* Where you are = where Snake is + what you asked for and he has not done yet + a small correction that fades out. */
+    V3 snake, anchor, asked, predicted, askedAtTick, predictedAtTick, roomAtTick, err; double tickAt = 0, sampled = 0; float open[2][2] = {{1, 1}, {1, 1}};      /* open: share of movement getting through, per axis and direction */
+    V3 travel; float speedNow = 0, yaw = 0, lift = 0, slowEye = 1.6f, standing = 0, extra = 0, motion = 0, turnLatch = 0, stanceLatch = 0; int virtualStance = 0;
+    double upperSince[2] = {-1, -1}; bool window[2] = {false, false}, gripWas[2] = {false, false}; double gripSince[2] = {-9, -9}; int tapWeapon = 0, tapItem = 0, tapCodec = 0, cool = 0;
+    struct Fist { float peak = 0; V3 dir; double at = 0, rest = 0; } fist[2]; int strike = 0; V3 strikeAt, strikeDir;
+    int readyTicks = 0, readyHold = 0; bool shotQueued = false, pulled = false, wasPulled = false, fireNow = false; V3 throwBest, thrown, thrownFrom; int throwAge = 0, thrownTicks = 0;
+    float steerYaw = 0, steerPitch = 0, pulse = 0, hurt = 0; bool steering = false;
+    bool scope() const { return have && !fp && !settings.bigScreen && last.flags & VR_PLAYER && last.flags & VR_AIMING && (last.weapon == 3 || last.weapon == 4 || last.weapon == 9); }
+    bool aiming() const { return last.flags & VR_AIMING; }
     float headHeading() const { return headingOf(rotate(t.head.q, {0, 0, -1})); }
-    Pose worldFrom(double now) const; void heldMatrix(const Pose &w, float *m) const; void align(const VrScene &s); void weapons(bool gameplay); void compute(HostPad &o); HostPad held_{};
-    /* Snake's controls: in first person, or while looking through a scope. Otherwise the controllers act as a plain gamepad. */
-    bool gameplay() const { return have && (last.flags & VR_PLAYER) && (fp || (!settings.bigScreen && last.flags & VR_AIMING && last.weapon >= 3 && last.weapon != 5 && last.weapon != 6 && last.weapon != 7 && last.weapon != 8)); }
+    V3 correction(double now) const; Pose worldFrom(double now) const; void align(const VrScene &s); uint32_t weapon(); int stance() const;
+    void place(const Pose &w, int hand, bool holding, float *m) const; V3 handAt(const Pose &w, int hand) const;
 };

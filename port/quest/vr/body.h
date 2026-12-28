@@ -3,7 +3,7 @@
 #pragma once
 #include "../vr_shared.h"
 #include "rig.h"
-struct BodyDrive { bool on = false, showBody = true; V3 head; float headYaw = 0; V3 travel; bool valid[2] = {false, false}; M34 bone[2]; };     /* metres and radians, world; bones in millimetres */
+struct BodyDrive { bool on = false, showBody = true; V3 head; float headYaw = 0; V3 travel; bool valid[2] = {false, false}; M34 bone[2]; bool chestKnown = false; float chest = 0; int main = 1; const Prop *prop = nullptr; const int *model = nullptr; };     /* metres and radians, world; bones in millimetres */
 struct M33 { V3 x, y, z; };                                    /* columns */
 class Body {
 public:

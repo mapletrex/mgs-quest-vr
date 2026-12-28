@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Link the game image. Each level's variables get their own range so they can be reset.
 The image is linked at 0x20000000 and carries a list of every address stored in it, so the app can load it wherever there is room."""
-import re, struct, subprocess, sys
+import os, re, struct, subprocess, sys
 O, W, PICO = sys.argv[1:4]; X = "aarch64-linux-gnu-"
 rows = [l.split() for l in open(f"{O}/result.txt")]
 objs = [r[3] for r in rows]
@@ -21,7 +21,7 @@ ld += ["}", ".data : ALIGN(16) { *(.data .data.* .sdata .sdata.*) . = ALIGN(4); 
 open(f"{O}/image.ld", "w").write("\n".join(ld))
 def run(*a, **k): return subprocess.run(a, capture_output=True, text=True, **k)
 open(f"{O}/objs.rsp", "w").write("\n".join(objs))
-WRAP = [f"--wrap={n}" for n in "DG_ScreenChanl DG_PrimChanl GV_UpdatePadSystem MgsVideoTagChannel NewTenage GM_SeSet GM_SeSetMode GM_SeSetPan GM_SeSetSize DG_MakeCameraMatrix MgsRadarPresent DG_SortChanlSystem MgsVideoCodec AN_Breath MgsLanguageDescription".split()]
+WRAP = [f"--wrap={n}" for n in "DG_ScreenChanl DG_PrimChanl GV_UpdatePadSystem MgsVideoTagChannel NewTenage GM_SeSet GM_SeSetMode GM_SeSetPan GM_SeSetSize DG_MakeCameraMatrix MgsRadarPresent DG_SortChanlSystem MgsVideoCodec AN_Breath MgsLanguageDescription NewSOCOM NewFAMAS NewElevatorPanel NewScope NewJpegcam NewCinemaScreen NewCinemaScreenSet NewSphere".split() + (["MgsNativeReloadOverlay", "NewBullet"] if os.environ.get("VR_TRACE") else [])]
 r = run(X + "ld", "-m", "aarch64linux32", *WRAP, "-r", "-o", f"{O}/probe.o", f"@{O}/objs.rsp", f"{PICO}/lib/libc.a")
 dup = [l for l in r.stderr.splitlines() if "multiple definition" in l]
 if r.returncode: print("\n".join((dup or r.stderr.splitlines())[:25])); print(len(dup), "duplicate symbols"); sys.exit(1)

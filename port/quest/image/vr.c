@@ -16,6 +16,10 @@
 #include "../vr_shared.h"
 #include "transport.h"
 #include "chara/snake/sna_init.h"
+#include "props.h"
+#include "gear.h"
+#include "panel.h"
+#include "sky.h"
 #undef printf
 #include "include/linkvar.h"
 extern int DG_CurrentGroupID;
@@ -27,9 +31,10 @@ static VrScene scene; static VrInput input;
 static VrPart *parts; static VrQuad *quads; static VrEffect *effects;
 
 /* Keep every model in the current area lit and ready, not only those the original camera can see. */
+static int OwnScope(const struct _DG_OBJS *o);
 int MgsGodotSceneEnabled(void) { return 0; }
 int MgsGodotRetainObjects(const struct _DG_OBJS *o) {
-    return (scene.flags & VR_FIRST_PERSON) && !(o->flag & DG_FLAG_INVISIBLE) && (!o->group_id || (o->group_id & DG_CurrentGroupID)); }
+    return (scene.flags & VR_FIRST_PERSON) && (!(o->flag & DG_FLAG_INVISIBLE) || (GM_PlayerBody && o == GM_PlayerBody->objs) || OwnScope(o)) && (!o->group_id || (o->group_id & DG_CurrentGroupID)); }
 
 /* The fog areas' own copy of the drawing code asks these too; nothing here is drawn by an outside renderer. */
 int MgsGodotLegacyShadowPacket(const void *packet, int type) { return 0; }
@@ -56,6 +61,7 @@ static int HeldBy(const MATRIX *root) {                          /* which of Sna
     for (int i = 0; i < p->n_models; i++) if (root == &p->objs[i].world) return i;
     return -1; }
 
+static int OwnScope(const struct _DG_OBJS *o) { return scene.scope && HeldBy(o->root) == 4; }      /* the game hides the weapon while it shows the view through it */
 #define X0 ((int)offsetof(POLY_GT4, x0))
 static void CaptureObjs(DG_OBJS *o, int which, int cinematic) {
     int held = HeldBy(o->root), flags = o == PlayerObjs() ? PART_PLAYER : held == 4 ? PART_RIGHT_HAND : held >= 0 ? PART_OTHER_HELD : 0;
@@ -69,11 +75,12 @@ static void CaptureObjs(DG_OBJS *o, int which, int cinematic) {
         DG_OBJ *obj = &o->objs[i]; POLY_GT4 *k = obj->packs[which]; int extra = 0;
         if (!k || !obj->model) continue;
         for (DG_OBJ *e = obj; e; e = e->extend, extra++) {
-            DG_MDL *mdl = e->model; const u_char *vi = mdl->vindices; const u_short *tex = mdl->texids;
+            DG_MDL *mdl = e->model; const u_char *vi = mdl->vindices; const u_short *tex = mdl->texids; int bare = held == 4 && input.mag_gone && scene.gun > VR_SEAT_SOCOM;
             for (int f = 0; f < e->n_packs; f++, k++, vi += 4) {
                 static const u_char order[4] = {0, 1, 3, 2};     /* corner order used by the packets */
                 if (scene.n_quads >= MAX_QUADS) return;
                 if (tex && !tex[f] && (k->code & 4)) continue;   /* textures named 0 are deliberate holes */
+                if (bare && !((vi[0] | vi[1] | vi[2] | vi[3]) & 0x80)) { const SVECTOR *at[4] = {&mdl->verts[vi[0]], &mdl->verts[vi[1]], &mdl->verts[vi[2]], &mdl->verts[vi[3]]}; if (VrMagazineFace(at, scene.gun)) continue; }      /* the magazine is out: it is drawn where it really is */
                 VrQuad *q = &quads[scene.n_quads]; const u_char *uv = &k->u0; int ok = 1;
                 for (int c = 0; c < 4; c++) {
                     /* Joints share corners with their parent: follow the reference up the skeleton. */
@@ -91,7 +98,10 @@ static void CaptureObjs(DG_OBJS *o, int which, int cinematic) {
                     v->r = rgb[0]; v->g = rgb[1]; v->b = rgb[2]; v->pad = 0; }
                 if (!ok) continue;
                 q->tpage = k->tpage; q->clut = k->clut; q->code = k->code; q->flags = mdl->flag & DG_MODEL_BOTHFACE ? PART_BOTH_FACES : 0; q->owner = first + i;
-                scene.n_quads++; } } } }
+                scene.n_quads++; }
+            if (bare && scene.n_quads < MAX_QUADS) {             /* the empty well */
+                const VrSeat *g = &VR_SEATS[scene.gun]; VrQuad *q = &quads[scene.n_quads++]; memset(q, 0, sizeof *q); q->code = 0x28; q->flags = PART_BOTH_FACES; q->owner = first + i;
+                for (int c = 0; c < 4; c++) { VrVertex *v = &q->v[c]; float along = c & 2 ? 31 : -31; v->x = c & 1 ? 16 : -16; v->y = (short)(g->mouth_y - g->axis_z * along); v->z = (short)(g->mouth_z + g->axis_y * along + 1); v->part = first + i; v->r = v->g = v->b = 14; } } } } }
 
 static void Apply(const float *m, float x, float y, float z, float *o) { for (int r = 0; r < 3; r++) o[r] = m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3]; }
 
@@ -99,6 +109,7 @@ static void CapturePrim(DG_PRIM *p, int which) {
     int type = p->type & 0x1f; const u_char *k = p->packs[which]; float m[12]; SVECTOR *pos = p->pos;
     if (!k || (p->type & DG_PRIM_INVISIBLE) || (p->group_id && !(p->group_id & DG_CurrentGroupID)) || type >= DG_PRIM_MAX) return;
     if (!pos && !(p->type & (DG_PRIM_FREEPACKS | DG_PRIM_SORTONLY))) return;
+    if (SkyIs(p)) { if (scene.n_effects < MAX_EFFECTS) scene.n_effects += Sky(effects + scene.n_effects, MAX_EFFECTS - scene.n_effects, input.head); return; }
     if (HeldBy(p->root) >= 0 && HeldBy(p->root) != 4) return;
     if (p->root) p->world = *p->root;
     ToFloat(&p->world, m);
@@ -163,28 +174,44 @@ int VrTestPlayer(void); void VrTest(void);
 #define VrTest() ((void)0)
 #endif
 static int OrdinarySnake(void) { return (sna_800ABBA0 && GM_PlayerBody == &sna_800ABBA0->body) || VrTestPlayer(); }
+/* The rope, the jeep's gun and the last fight have a body and controls of their own. You can still look out of his eyes: the game moves him, you look
+ * around, aim and strike. */
+extern struct { void *a; CONTROL *control; } Takabe_JeepSystem;
+static int Ride(void) {
+    static const struct { char stage[6]; int kind; } where[] = {{"s11d", RIDE_ROPE}, {"s19b", RIDE_JEEP}, {"s18a", RIDE_FIGHT}, {"d18a", RIDE_FIGHT}, {"s03b", RIDE_TABLE}}; const char *n = GM_GetArea(0);
+    if (!input.ride || !n || !GM_PlayerBody || !GM_PlayerBody->objs || !GM_PlayerControl || GM_PlayerBody->objs->n_models < 7 || OrdinarySnake()) return RIDE_NONE;
+    for (int i = 0; i < 5; i++) if (!strncmp(n, where[i].stage, 4)) return where[i].kind; return RIDE_NONE; }
+/* Black bars across the picture: the game is telling something and picks its own camera. */
+static int bars; static GV_ACTFUNC bars_end; void *__real_NewCinemaScreen(int time, int type); void *__real_NewCinemaScreenSet(int name, int where, int argc, char **argv);
+static void BarsEnd(GV_ACT *a) { if (bars > 0) bars--; bars_end(a); }
+static void *Bars(void *made) { GV_ACT *a = made; if (a && a->die && a->die != BarsEnd) { bars_end = a->die; a->die = BarsEnd; bars++; } return made; }
+void *__wrap_NewCinemaScreen(int time, int type) { return Bars(__real_NewCinemaScreen(time, type)); }
+void *__wrap_NewCinemaScreenSet(int name, int where, int argc, char **argv) { return Bars(__real_NewCinemaScreenSet(name, where, argc, argv)); }
 /* First person only while the player really has control of Snake in the normal game world. */
 /* The game walks or climbs him somewhere by itself: out of the water at the very start, into a lift, through a door. That is a scene to watch, from its
  * own camera. You become Snake when he is really yours, on his feet; a short nudge in the middle of play does not take the view away. */
-static int Scripted(void) { return GM_PlayerControl->r_sphere < 0 && (GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_ACT_ONLY)); }
+static int Entering(void);
+static int Scripted(void) { if (PanelState() != PANEL_NONE || Entering()) return 0; return (bars && !OrdinarySnake()) || (GM_PlayerControl->r_sphere < 0 && (GM_PlayerStatus & PLAYER_ACT_ONLY)) || (GM_GameStatus & STATE_PADRELEASE) || (GM_PlayerStatus & PLAYER_PAD_OFF); }
 static int Watching(void) {
     static CONTROL *whose; static char where[12]; static int busy, calm = 0; const char *n = GM_GetArea(0); if (!n) n = "";
     if (VrTestPlayer()) return 0;
     if (whose != GM_PlayerControl || strncmp(where, n, 11)) { whose = GM_PlayerControl; strncpy(where, n, 11); busy = 1000; calm = 0; }      /* arrived somewhere new */
-    if (Scripted() || (busy >= 1000 && (GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_ACT_ONLY)))) { calm = 0; if (busy < 1000) busy++; } else if (++calm >= 3) busy = 0;
+    if (Scripted() || (busy >= 1000 && (GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_ACT_ONLY)))) { calm = 0; if (busy < 1000) busy += GM_GameStatus & STATE_PADRELEASE ? 4 : 1; } else if (++calm >= 3) busy = 0;
     return busy > 15; }
 /* Looking through a scope: the sniper rifle and the Stinger from the moment they are taken out, the Nikita while its missile flies. */
 static int Scoped(void) { return ((GM_Weapon == WP_Rifle || GM_Weapon == WP_Stinger) && (GM_PlayerStatus & (PLAYER_ATTACK | PLAYER_WATCH))) || (GM_Weapon == WP_Nikita && (GM_PlayerStatus & PLAYER_ATTACK)); }
+/* With the scope in your own hands: you stay in his place, the rifle is a rifle, and what it is pointed at is what it hits. */
+static int HandScope(void) { return !input.scope_by_hand || !Scoped() || !OrdinarySnake() ? SCOPE_NONE : GM_Weapon == WP_Rifle ? SCOPE_RIFLE : GM_Weapon == WP_Stinger ? SCOPE_LAUNCHER : SCOPE_NONE; }
 static int drawing;                                                          /* the game is drawing its 3D world this tick */
 static int FirstPersonAllowed(void) {
     int s = GM_GameStatus;
     if (!GM_PlayerBody || !GM_PlayerBody->objs || !GM_PlayerControl || !GM_PlayerControl->map) return 0;
-    if (!OrdinarySnake()) return 0;
+    if (!OrdinarySnake() && !Ride()) return 0;
     if (MgsVideoReferenceRequired() || (s & (STATE_DEMO | STATE_PADDEMO | STATE_GAME_OVER | STATE_TAKING_PHOTO)) || (GM_PlayerStatus & (PLAYER_NOT_PLAYABLE | PLAYER_GAME_OVER))) return 0;
     if ((s & STATE_CUT_IN) && (GM_PlayerStatus & PLAYER_NOT_SIGHT)) return 0;              /* the game cuts to another camera (a guard in the lift...): show its picture */
     if (!drawing || DG_UnDrawFrameCount > 0 || (GV_PauseLevel & (GV_PAUSE_STOP | GV_PAUSE_READERROR))) return 0;       /* STOP: Codec, movies, forced messages, game over */
     /* Through-the-scope views are drawn by the game on the big screen. */
-    if (Scoped()) return 0;
+    if (Scoped() && !HandScope()) return 0;
     if (GM_Item == IT_Scope || GM_Item == IT_Camera) return 0;
     return !Watching(); }
 
@@ -192,7 +219,7 @@ static int FirstPersonAllowed(void) {
 static int Foot(CONTROL *c) {
     int own = c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); if (!OrdinarySnake() || !sna_800ABBA0 || c->r_sphere <= 0 || c->levels[0] < -30000) return own;
     return (c->grounded & 1) || (own - c->levels[0] < 350 && own - c->levels[0] > -350) ? c->levels[0] : own; }
-static int radar_flags, codec_open; static void Situation(void); static void Skeleton(void);
+static unsigned touched; static int radar_flags, codec_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
 static void Capture(int which) {
     DG_CHANL *ch = &DG_Chanls[1]; CONTROL *c = GM_PlayerControl; static int was;
@@ -215,20 +242,29 @@ static void Capture(int which) {
         scene.stance = stance; scene.weapon = GM_Weapon; scene.item = GM_Item; scene.ammo = GM_Weapon >= 0 ? GM_Weapons[GM_Weapon] : 0; scene.magazine = GM_Magazine;
         scene.life = GM_Vitality; scene.life_max = GM_VitalityMax;
     }
+    scene.scope = fp ? HandScope() : SCOPE_NONE; scene.zoom = GM_Camera.zoom; if (!scene.scope) scene.sway[0] = scene.sway[1] = 0;
+    GearScene(&scene);
+    scene.ride = fp ? Ride() : RIDE_NONE; if (scene.ride) { const MATRIX *head = &GM_PlayerBody->objs->objs[6].world; scene.flags |= VR_RIDE; scene.stance = 0; scene.ceiling = 32000; scene.weapon = scene.item = -1; scene.gun = -1; scene.flags &= ~(VR_INTRUDE | VR_AIMING);
+        scene.carrier = scene.ride == RIDE_JEEP && Takabe_JeepSystem.control ? Takabe_JeepSystem.control->rot.vy & 4095 : 0;
+        if (scene.ride != RIDE_FIGHT) { static float still[3]; static int since; int fresh = !since || GV_Time != since + 1; since = GV_Time;      /* on the table he is shaken: his body jerks, your eyes must not */
+            for (int k = 0; k < 3; k++) { int at = head->t[k] + (head->m[k][1] * 70 + head->m[k][2] * 70) / 4096; if (fresh || scene.ride != RIDE_TABLE) still[k] = at; else still[k] += (at - still[k]) * 0.06f; scene.player[k] = (int)still[k]; } scene.foot = scene.player[1] - 1650; } }
     if (fp && GM_PlayerBody->objs->n_models > 4) ToFloat(&GM_PlayerBody->objs->objs[4].world, scene.hand);
     memset(scene.stage, 0, sizeof scene.stage); { const char *n = GM_GetArea(0); if (n) strncpy(scene.stage, n, 11); }
     if (fp) {
         for (int i = 0; i < ch->objs_index; i++) { DG_OBJS *o = ch->queue[i];
-            if (o && !(o->flag & DG_FLAG_INVISIBLE) && (!o->group_id || (o->group_id & DG_CurrentGroupID))) CaptureObjs(o, which, 0); }
+            if (o && (!(o->flag & DG_FLAG_INVISIBLE) || (o == PlayerObjs() && !(GM_PlayerStatus & PLAYER_CB_BOX)) || OwnScope(o)) && (!o->group_id || (o->group_id & DG_CurrentGroupID))) CaptureObjs(o, which, 0); }
+        PropsLight(parts, quads, scene.n_quads, scene.arm[1].fore); Props(&scene, &input, parts, quads, MAX_PARTS, MAX_QUADS);
         for (int i = ch->prim_index; i < ch->queue_size; i++) if (ch->queue[i]) CapturePrim((DG_PRIM *)ch->queue[i], which); }
     if (DG_UnDrawFrameCount > 0) scene.flags |= VR_LOADING;
     if (codec_open) scene.flags |= VR_CODEC;
     if (GM_GameStatus & (STATE_DEMO | STATE_PADDEMO)) scene.flags |= VR_SCENE;
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
-    scene.ask = 0; if (fp) { Situation(); Skeleton(); }
+    if (fp && PanelState() == PANEL_CHOOSING) scene.flags |= VR_PANEL;
+    scene.ask = 0; if (fp) { if (!scene.ride) Situation(); Skeleton(); }
     if (fp && was && c) {                                                                    /* write down anything that should not happen, for the problem report */
         static SVECTOR p; static int tick, told, steps; int dx = c->mov.vx - p.vx, dy = c->mov.vy - p.vy, dz = c->mov.vz - p.vz, d = SquareRoot0(dx * dx + dz * dz); steps++;
         if (GV_Time == tick + 1 && (d > 260 || dy > 450 || dy < -450) && told < 40) { told++; printf("[odd] jump %d,%d,%d to %d,%d,%d floor %d/%d on %d r %d flags %x status %x map %x step %d,%d\n", p.vx, p.vy, p.vz, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->skip_flag, GM_PlayerStatus, c->map ? c->map->index : 0, (int)input.step[0], (int)input.step[1]); }
+        if (bars && (GV_Time & 127) == 1) printf("[bars] first person under black bars\n");
         if (steps == 1 || steps == 60 || steps == 300) printf("[spot] %s %d,%d,%d floor %d/%d on %d r %d height %d status %x run %d\n", scene.stage, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->height, GM_PlayerStatus, (int)scene.run_speed);
         p = c->mov; tick = GV_Time; }
     if (fp != was) printf("[vr] %s\n", fp ? "first person" : "big screen");
@@ -246,9 +282,11 @@ void __real_DG_MakeCameraMatrix(DG_CHANL *c, SVECTOR *from, SVECTOR *to, int scr
 void __wrap_DG_MakeCameraMatrix(DG_CHANL *c, SVECTOR *from, SVECTOR *to, int screen) {
     __real_DG_MakeCameraMatrix(c, from, to, screen);
     if (c != DG_Chanl(0) || !Active()) return;
-    MATRIX *e = &c->eye, *v = &c->eye_inv; FromFloat(input.head, e); c->screen = 320;
+    MATRIX *e = &c->eye, *v = &c->eye_inv; FromFloat(input.head, e); c->screen = 320; float at[12]; memcpy(at, input.head, sizeof at);
+    if (scene.scope == SCOPE_LAUNCHER && input.hand_valid) {      /* its sight looks where the launcher points: marks and lock-on belong there */
+        for (int r = 0; r < 3; r++) { at[r * 4] = -input.hand[r * 4]; at[r * 4 + 1] = -input.hand[r * 4 + 2]; at[r * 4 + 2] = -input.hand[r * 4 + 1]; } FromFloat(at, e); }
     for (int r = 0; r < 3; r++) for (int k = 0; k < 3; k++) v->m[r][k] = e->m[k][r];
-    for (int r = 0; r < 3; r++) { float t = 0; for (int k = 0; k < 3; k++) t -= input.head[k * 4 + r] * input.head[k * 4 + 3]; v->t[r] = (long)t; } }
+    for (int r = 0; r < 3; r++) { float t = 0; for (int k = 0; k < 3; k++) t -= at[k * 4 + r] * at[k * 4 + 3]; v->t[r] = (long)t; } }
 
 /* Distance fog: the game fades its models by distance from its own camera. In first person the app does that per pixel instead. */
 extern void FogTransChanl_800D63B0(DG_CHANL *, int); extern short *s12c_800DAA4C, *s12c_800DAA44; extern int s12c_800DA428, s12c_800DA434;
@@ -296,13 +334,20 @@ static int In(const void *const *l) { SnaInitWork *w = Sna(); if (w) for (; *l; 
 static int Holding(void) { static const void *const l[] = {sna_anim_choke_80058E88, sna_anim_choke_drag_80059054, sna_anim_choke_rechoke_80058EF4, 0}; return In(l); }
 static int Settled(void) { static const void *const l[] = {sna_anim_idle_8005275C, sna_anim_crouch_800527DC, sna_anim_prone_idle_800528BC, sna_anim_prone_move_800529C0, sna_anim_run_begin_80053B88, sna_anim_run_8005292C, 0}; return In(l); }
 static int Tilting(void) { static const void *const l[] = {sna_anim_prone_begin_80053BE8, sna_anim_prone_standup_80053D74, 0}; return In(l); }
+SNA(sna_anim_enter_duct_80053E9C); static int Entering(void) { static const void *const l[] = {sna_anim_enter_duct_80053E9C, 0}; return OrdinarySnake() && In(l); }      /* he crawls into a vent by himself: you go in with him */
 static int Free(void) {
     static const void *const l[] = {sna_anim_duct_move_80054424, sna_anim_duct_idle_80054488, sna_anim_box_idle_800553EC, sna_anim_box_move_8005544C, sna_anim_box_stop_800554B4, sna_anim_shoot_weapon_80056B88, sna_anim_rungun_80056C3C, sna_anim_rungun_begin_80056BDC,
         sna_anim_punch_80058C10, sna_anim_wall_idle_and_c4_80052A5C, sna_anim_wall_move_80052BA8, sna_anim_wall_crouch_80052CCC, sna_anim_claymore_80057474, 0};
-    return !(GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_DAMAGED | PLAYER_DOWNED)) && (Settled() || In(l)); }
+    return !(GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_DAMAGED | PLAYER_DOWNED)) && !(GM_GameStatus & STATE_PADRELEASE) && (Settled() || In(l)); }
 
 /* Through a scope the view is the game's own; turning your hand turns it. */
-static int Steering(void) { return input.enabled && input.steer && GM_Weapon != WP_Nikita && Scoped() && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
+/* The rifle goes where the barrel goes. What the game itself adds, his shaking hands and the kick of a shot, stays: only Diazepam helps against the first. */
+static void Barrel(CONTROL *c) {
+    static float sway[2]; static int since, set[2]; int d[2] = {((c->turn.vy - set[0] + 2048) & 4095) - 2048, c->turn.vx - set[1]};
+    if (GV_Time != since + 1) sway[0] = sway[1] = 0; else for (int k = 0; k < 2; k++) if (d[k] > -300 && d[k] < 300) sway[k] = sway[k] * 0.96f + d[k];
+    since = GV_Time; scene.sway[0] = sway[0]; scene.sway[1] = sway[1]; int x = (int)(input.barrel[1] + sway[1] + 8192.5f) - 8192;
+    c->turn.vy = c->rot.vy = (int)(input.barrel[0] + sway[0] + 8192.5f) & 4095; c->turn.vx = c->rot.vx = x < -1000 ? -1000 : x > 1000 ? 1000 : x; set[0] = c->turn.vy; set[1] = c->turn.vx; }
+static int Steering(void) { return input.enabled && input.steer && !HandScope() && GM_Weapon != WP_Nikita && Scoped() && !(GM_PlayerStatus & PLAYER_PAD_OFF); }
 /* ---- walking ----
  * The game pushes Snake out of walls after each step, and assumes the small steps of his own run. Next to two crates that do not quite line up,
  * a larger step can throw him up to 1.8 m, straight through one of them. So the way is worked out here first, a few centimetres at a time:
@@ -340,7 +385,8 @@ static int touching, touch_dir;                                       /* the wal
 static int Drive(GV_ACT *a) {
     CONTROL *c = GM_PlayerControl; scene.granted[0] = scene.granted[1] = 0;
     if (c && input.unstick && c->map) Unstick(c);
-    if (c && Steering()) { c->turn.vy = (c->turn.vy + input.steer_yaw) & 4095; int x = c->turn.vx + input.steer_pitch; c->turn.vx = x < -512 ? -512 : x > 512 ? 512 : x; return Usual(a); }
+    if (c && Steering()) { int y, p; GearTurn(&input, &y, &p); c->turn.vy = (c->turn.vy + y) & 4095; int x = c->turn.vx + p; c->turn.vx = x < -512 ? -512 : x > 512 ? 512 : x; return Usual(a); }
+    if (c && Active() && scene.scope && input.hand_valid && !(GM_PlayerStatus & PLAYER_PAD_OFF)) { Barrel(c); return Usual(a); }
     if (!Active() || !c || c->r_sphere < 0 || !c->map) return Usual(a);
     if (Tilting() && !input.original) { c->step.vx = c->step.vz = 0; if (!Usual(a)) GM_ActControl(c); return 1; }      /* lying down slides his middle forward, getting up slides it back; you stay where you are */
     if (!Free()) return Usual(a);
@@ -402,7 +448,7 @@ static void Situation(void) {
     if (GM_Weapon == WP_C4 && bakudan_count_8009F42C > 0) ask |= ASK_DETONATE;
     if (GM_Vitality * 4 < GM_VitalityMax && GM_Items[IT_Ration] > 0) ask |= ASK_HEAL;
     if (GM_O2 < 700 && GM_Items[IT_GasMask] > 0 && GM_Item != IT_GasMask) ask |= ASK_GAS;
-    scene.ask = ask; }
+    scene.ask = ask | touched; touched = 0; }
 void __real_MgsVideoCodec(int on); void __wrap_MgsVideoCodec(int on) { codec_open = on; __real_MgsVideoCodec(on); }
 
 /* Which pieces of his model are the arms? The right hand is always piece 4; the rest follows from how the pieces hang together. */
@@ -434,7 +480,7 @@ static void Skeleton(void) {
     for (int i = 0; i < o->n_models; i++) { DG_MDL *m = o->objs[i].model; printf("[vr] piece %d on %d at %d %d %d box %d %d %d to %d %d %d\n", i, m->parent, m->tx, m->ty, m->tz, m->lx, m->ly, m->lz, m->ux, m->uy, m->uz); } }
 
 /* Crouching and lying down take the game's own steps (one button press, or a push while crouched). */
-static int Lowering(void) { int s = GM_PlayerStance; return s <= 2 && (int)input.stance != s && !(GM_PlayerStatus & (PLAYER_INTRUDE | PLAYER_CB_BOX)) && !input.fire && GM_Weapon != WP_Grenade && GM_Weapon != WP_StunGrenade && GM_Weapon != WP_ChaffGrenade; }      /* he has to lower the weapon first; it comes back up by itself */
+static int Lowering(void) { int s = GM_PlayerStance; return !HandScope() && s <= 2 && (int)input.stance != s && !(GM_PlayerStatus & (PLAYER_INTRUDE | PLAYER_CB_BOX)) && !input.fire && GM_Weapon != WP_Grenade && GM_Weapon != WP_StunGrenade && GM_Weapon != WP_ChaffGrenade; }      /* he has to lower the weapon first; it comes back up by itself */
 static int StanceButton(int *crawl) {
     static int cool; int s = GM_PlayerStance, w = (int)input.stance; *crawl = 0; if (cool) cool--;
     if (!Settled() || s > 2 || w == s || (GM_PlayerStatus & (PLAYER_INTRUDE | PLAYER_CB_BOX | PLAYER_ATTACK))) return 0;
@@ -444,8 +490,18 @@ static int StanceButton(int *crawl) {
 void __wrap_GV_UpdatePadSystem(void) {
     scene.granted[0] = scene.granted[1] = 0; host_vr_input(&input);
     VrTest();
-    __real_GV_UpdatePadSystem();
-    if (Active() && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO)) && GM_PlayerControl) {
+    __real_GV_UpdatePadSystem(); GearTick(&input, Active());
+    if (Active() && scene.ride && GM_PlayerControl && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO))) {
+        static unsigned before; static int turn, sent; unsigned b = input.buttons; int dir = scene.ride == RIDE_FIGHT ? input.push : -1, h = 0;
+        if (scene.ride == RIDE_FIGHT && input.strike) b |= PAD_CIRCLE;
+        if (GM_GameStatus & STATE_PADRELEASE) b = scene.ride == RIDE_TABLE ? b & PAD_CROSS : 0, dir = -1;      /* skipping what is being said */
+        if (scene.ride == RIDE_JEEP) {                            /* the gun follows a stick, slowly: push it until it points where you point */
+            int now_ = GM_PlayerControl->rot.vy & 4095, off = ((now_ - turn + 2048) & 4095) - 2048; if (off > 500 || off < -500 || GV_Time - sent > 5) turn = now_; sent = GV_Time;
+            int want = ((input.heading - turn + 2048) & 4095) - 2048; h = -4 * want; h = h > 124 ? 124 : h < -128 ? -128 : h; if (h > -4 && h < 4) h = 0; turn = (turn - h / 4) & 4095; }
+        for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = !(i & 1); p->status = on ? b : 0; p->press = on ? b & ~before : 0; p->release = on ? before & ~b : 0; p->quick = 0; p->dir = on ? dir : -1;
+            if (scene.ride == RIDE_JEEP && on) { p->analog = 2; p->left_dx = h < 0 ? 64 + h / 2 : h > 0 ? 192 + h / 2 : 128; p->left_dy = 128; } }
+        before = b; }
+    else if (Active() && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO)) && GM_PlayerControl) {
         static unsigned before; unsigned b = input.buttons; int crawl, dir = -1, pushing = input.step[0] * input.step[0] + input.step[1] * input.step[1] > 9;
         int menu = GV_PauseLevel != 0;
         if (!menu) {
@@ -455,10 +511,12 @@ void __wrap_GV_UpdatePadSystem(void) {
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }
             else if (GM_PlayerStatus & PLAYER_CAUTION) dir = -1;                             /* come away from the wall */
             else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.stance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it. Going down starts from standing still: at a run he would dive flat on his face */
-            if (input.strike && Settled()) { if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= PAD_CIRCLE; }
+            if (input.strike && Settled()) { if (scene.ask & ASK_ACTION) b |= PAD_CIRCLE; else if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= PAD_CIRCLE; }
             if ((b & ~before & PAD_CIRCLE) && (scene.ask & ASK_KNOCK) && !(scene.ask & (ASK_ACTION | ASK_GRAB)) && GM_Weapon != WP_C4) { float at[3] = {GM_PlayerControl->mov.vx, GM_PlayerControl->mov.vy, GM_PlayerControl->mov.vz}, d[3] = {rsin(input.heading) / 4096.f, 0, rcos(input.heading) / 4096.f}; if (Knock(at, d, 750)) b &= ~PAD_CIRCLE; } }
+        b = PanelTick(&input, b, &touched);
         /* Knocked to the floor he waits for a fresh press of anything on the old pad. Pushing a stick or any button gets you up here, and so does waiting a moment. */
         static int floored; if ((GM_PlayerStatus & PLAYER_DOWNED) && !menu && GM_Vitality > 0) { floored++; if ((floored > 10 && (b || input.push >= 0 || input.stance == 0)) || floored > 60) b = floored & 1 ? PAD_UP : 0; } else floored = 0;
+        { static int pulling; if (GM_Weapon == WP_Famas && GearEmpty() && b & PAD_SQUARE) { if (++pulling > 9) b &= ~PAD_SQUARE; } else pulling = 0; }      /* one dry click per pull, not a drum roll */
         if (GM_GameStatus & STATE_PADRELEASE) b = 0, dir = -1;
         if (GM_GameStatus & STATE_PADMASK) { b &= GV_PadMask; if (!(GV_PadMask & PAD_UDLR)) dir = -1; }
         int port = input.second_port && (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) ? 1 : 0;
@@ -476,13 +534,20 @@ void __wrap_GV_UpdatePadSystem(void) {
 #endif
 #ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
     if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
-    if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
+    if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (scene.scope && d < 6000 / 8 * (6000 / 8)) continue; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
     if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
     if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
 #endif
     if (GM_lpfnPlayerActControl != Drive) other_control = GM_lpfnPlayerActControl;
     GM_lpfnPlayerActControl = Active() || Steering() ? Drive : other_control; }
 
+#ifdef VR_TRACE                                                             /* test builds: how close does a shot pass the nearest person, and is anything in the way? */
+void *__real_NewBullet(MATRIX *world, int side, int color, int type);
+void *__wrap_NewBullet(MATRIX *w, int side, int color, int type) {
+    float d[3], o[3], l = 0, near_ = 0; for (int k = 0; k < 3; k++) { d[k] = w->m[k][1] / 4096.0f; o[k] = (scene.other[3] ? scene.other[k] : w->t[k]) - (float)w->t[k]; l += d[k] * o[k]; } int way = l < 0 ? -1 : 1; for (int k = 0; k < 3; k++) { float v = o[k] - d[k] * l; near_ += v * v; }
+    SVECTOR a = {w->t[0], w->t[1], w->t[2]}, b = scene.other[3] ? (SVECTOR){scene.other[0], scene.other[1], scene.other[2]} : a; int wall = GM_PlayerControl && GM_PlayerControl->map ? HZD_OnlineHazardCheck(GM_PlayerControl->map->hzd, &a, &b, HZD_CHK_ALL, HZD_SEG_NO_PLAYER) : 0;
+    printf("[bullet] side %d type %d from %d %d %d axis %.3f %.3f %.3f: passes %x at %.0f mm, %.1f m on (%d), wall %d\n", side, type, (int)w->t[0], (int)w->t[1], (int)w->t[2], d[0], d[1], d[2], scene.other[3], (double)SquareRoot0((int)near_), l / 1000, way, wall); return __real_NewBullet(w, side, color, type); }
+#endif
 /* Grenades leave your hand with the speed and direction you really threw them. */
 static int throwing;
 void *__wrap_NewTenage(SVECTOR *pos, SVECTOR *step, int fuse, int type, int model) {

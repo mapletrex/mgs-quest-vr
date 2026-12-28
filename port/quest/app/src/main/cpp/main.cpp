@@ -119,18 +119,19 @@ static void look(App &a, const Tracked &t, double now) {
     if (changed) saveSettings(shared.settings, shared.home + "/settings.txt");
     shared.rig.set(shared.settings, shared.menu.menuTap()); a.viewer.vignette = shared.settings.vignette; a.viewer.labels = shared.settings.labels; a.viewer.prompts = shared.settings.prompts; a.viewer.optionsOpen = shared.menu.open; shared.world.showBody = shared.settings.showBody; a.viewer.gameRunning = st == Stage::Running || st == Stage::Stopped;
     if (!a.started && now > a.nextCheck) { a.nextCheck = now + 0.5;
-        if (storageAllowed(a)) { a.started = true; mkdir(shared.home.c_str(), 0755); loadSettings(shared.settings, shared.home + "/settings.txt"); a.viewer.guide.lesson = shared.settings.lesson; shared.menu.dirty = true; loadImage(a); startGame(a.display, a.gameContext, a.gameSurface, {"/sdcard/Download", shared.home, "/sdcard/Documents", "/sdcard/Android/data/com.mapletrex.mgsvr/files"}); }
+        if (storageAllowed(a)) { a.started = true; mkdir(shared.home.c_str(), 0755); loadSettings(shared.settings, shared.home + "/settings.txt"); a.viewer.guide.lesson = shared.settings.lesson; a.viewer.guide.tips = shared.settings.tips; shared.menu.dirty = true; loadImage(a); startGame(a.display, a.gameContext, a.gameSurface, {"/sdcard/Download", shared.home, "/sdcard/Documents", "/sdcard/Android/data/com.mapletrex.mgsvr/files"}); }
         else { if (!a.asked) { a.asked = true; askStorage(a); } shared.say(Stage::NeedPermission, "Please allow access to files.\n\nThe app needs it to read your game discs\nand to keep your saved games."); } }
     if (t.primary[0] || t.primary[1]) shared.startTap = true;
     if (shared.menu.open) { if (shared.menu.dirty) { shared.menu.draw(a.panel, shared.settings); a.shown.clear(); } a.viewer.front = &a.panel; }
     else if (st != Stage::Running) { std::string m = shared.said(); if (m != a.shown) { a.shown = m; a.panel.begin(0.015f, 0.05f, 0.045f, 0.94f); a.panel.box(0, 0, (float)a.panel.w, 5, 0x3FE0B0, 1); float y = 60; size_t i = 0; while (i <= m.size()) { size_t e = m.find('\n', i); if (e == std::string::npos) e = m.size(); a.panel.text(60, y, 44, 0xE6FFF6, m.substr(i, e - i)); y += 54; i = e + 1; } a.panel.end(); shared.menu.dirty = true; } a.viewer.front = &a.panel; }
     else a.viewer.front = nullptr;
-    if (a.started && a.viewer.guide.lesson != shared.settings.lesson) { shared.settings.lesson = a.viewer.guide.lesson; saveSettings(shared.settings, shared.home + "/settings.txt"); shared.menu.dirty = true; }      /* the walkthrough goes on where it stopped */
+    if (a.started && (a.viewer.guide.lesson != shared.settings.lesson || a.viewer.guide.tips != shared.settings.tips)) { shared.settings.lesson = a.viewer.guide.lesson; shared.settings.tips = a.viewer.guide.tips; saveSettings(shared.settings, shared.home + "/settings.txt"); shared.menu.dirty = true; }      /* the walkthrough goes on where it stopped */
     { static int seen = 0; int n = shared.caughtCount; if (n != seen) { if (!seen) a.viewer.guide.notice(std::string("Caught a problem, keep playing: ") + shared.caught, now + 12); seen = n; } }
     { static int far_ = 0; RigFrame f = shared.rig.frame(now); if (f.limited / 200 != far_ / 200 || (f.limited && !far_)) vrLog("[odd] view held back %d times: him %.2f %.2f %.2f eye %.2f head %.2f %.2f %.2f", f.limited, f.body.x, f.foot, f.body.z, f.eyeAbove, t.head.p.x, t.head.p.y, t.head.p.z); far_ = f.limited; }
     if (now > a.nextNote && st == Stage::Running) { a.nextNote = now + 5; RigFrame f = shared.rig.frame(now); vrLog("[play] flags %x ask %x weapon %d item %d stance %d/%d at %.2f %.2f %.2f speed %.2f eye %.2f foot %.2f out %.2f sticks %.2f %.2f / %.2f %.2f grips %.2f %.2f head %.2f", f.flags, f.ask, f.weapon, f.item, f.bodyStance, f.stance, f.body.x, f.body.y, f.body.z, length(f.travel), f.eyeAbove, f.foot, f.outside, t.stickX[0], t.stickY[0], t.stickX[1], t.stickY[1], t.squeeze[0], t.squeeze[1], t.head.p.y); }      /* for finding out what went wrong */
     /* vibration: weapon kick and hits from what happened, everything else from the game's own rumble */
     bool both = false; float p = shared.rig.takePulse(both); int m = shared.rig.main(); if (p > 0) { buzz(a, m, p, 0.06f); if (both) buzz(a, 1 - m, p, 0.12f); a.rumbleAt = now + 0.06; }
+    for (int h = 0; h < 2; h++) if (float k = shared.rig.takeTouch(h); k > 0) { buzz(a, h, k, k > 0.6f ? 0.035f : 0.015f); a.rumbleAt = std::max(a.rumbleAt, now + 0.04); }      /* a click, an edge */
     float r = shared.paused ? 0 : shared.rumble.load(); if (r > 0.02f && now >= a.rumbleAt) { a.rumbleAt = now + 0.045; buzz(a, 0, r * 0.6f, 0.06f); buzz(a, 1, r * 0.6f, 0.06f); } }
 
 static bool frame(App &a) {
@@ -164,7 +165,7 @@ void android_main(android_app *android) {
     static App a; a.android = android; android->activity->vm->AttachCurrentThread(&a.env, nullptr); shared.home = "/sdcard/MGSVR"; setpriority(PRIO_PROCESS, 0, -8);
     bool ok = initEgl(a) && initXr(a);
     if (ok) { shared.world.initRender(); a.viewer.init(&shared.gpu, &shared.world, &shared.rig); a.panel.init(1200, 960); a.viewer.initText(); loadPads(a);
-        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; shared.menu.onUnstick = [] { shared.rig.unstick(); shared.rig.recenter(); }; shared.menu.report = [] { return shared.reportText(); }; shared.menu.onPractice = [] { a.viewer.guide.lesson = 0; }; }
+        shared.menu.onRecenter = [] { shared.rig.recenter(); a.viewer.recenter(); }; shared.menu.onQuit = [] { a.quit = true; }; shared.menu.onUnstick = [] { shared.rig.unstick(); shared.rig.recenter(); }; shared.menu.report = [] { return shared.reportText(); }; shared.menu.onPractice = [] { a.viewer.guide.lesson = a.viewer.guide.tips = 0; }; }
     else { vrLog("startup failed"); ANativeActivity_finish(android->activity); }
     while (!android->destroyRequested) {
         int ev; android_poll_source *src = nullptr; int timeout = ok && a.running ? 0 : 50; while (ALooper_pollOnce(timeout, nullptr, &ev, (void **)&src) >= 0) { if (src) src->process(android, src); timeout = 0; }

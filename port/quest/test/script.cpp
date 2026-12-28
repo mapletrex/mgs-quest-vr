@@ -10,6 +10,18 @@ static Rig rig; static Tracked t; static int tick; static VrScene last{}; static
 static float ramp(int a, int b) { return clampf((tick - a) / float(b - a), 0, 1); }
 /* A walk through the real game, told by a small text file (TOUR): "go x z" walks there with the stick, "wait n", "stance 0|1|2", "tap a|b|x|y|menu|stick", "hold name n", "look degrees", "pull n", "goal name" waits for an area. */
 static int tourAt = 0, tourTime = 0, tourTick = 0; static std::vector<std::vector<std::string>> tour; static float tourLook = 0; static int stuckTicks = 0; static int lastX = 0, lastZ = 0;
+/* Real hands for the tour: each can be sent to a place in the world (the middle of the palm) and turned; it travels there like a person's. */
+struct Reach { bool on = false; V3 to, now_; Quat q; bool turned = false, squeeze = false; V3 speed; } static reach[2];
+static V3 column(const float *m, int c) { return {m[c], m[4 + c], m[8 + c]}; }
+static Quat axes(V3 x, V3 y, V3 z) { float w = std::sqrt(std::max(0.0001f, 1 + x.x + y.y + z.z)) / 2; if (w > 0.05f) return {(y.z - z.y) / (4 * w), (z.x - x.z) / (4 * w), (x.y - y.x) / (4 * w), w}; float s = std::sqrt(std::max(0.0001f, 1 + x.x - y.y - z.z)) * 2; if (x.x > y.y && x.x > z.z) return {s / 4, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s}; s = std::sqrt(std::max(0.0001f, 1 + y.y - x.x - z.z)) * 2; if (y.y > z.z) return {(y.x + x.y) / s, s / 4, (z.y + y.z) / s, (z.x - x.z) / s}; s = std::sqrt(std::max(0.0001f, 1 + z.z - x.x - y.y)) * 2; return {(z.x + x.z) / s, (z.y + y.z) / s, s / 4, (x.y - y.x) / s}; }
+static void send(int h, V3 at) { reach[h].on = true; reach[h].to = at; }
+static bool there(int h) { return length(reach[h].to - reach[h].now_) < 0.006f; }
+/* The magazine well of the gun in hand, in the world: where its mouth is and which way is out. */
+static void well(const RigFrame &f, int g, V3 &mouth, V3 &out, V3 &front, V3 &side) { const float *m = f.bone[rig.main()].m; const VrSeat &s = VR_SEATS[g]; V3 x = column(m, 0), y = column(m, 1), z = column(m, 2), p = column(m, 3); mouth = (p + y * s.mouth_y + z * s.mouth_z) * 0.001f; out = y * s.axis_y + z * s.axis_z; front = y * s.axis_z - z * s.axis_y; side = x; }
+static void fistAlong(int h, const RigFrame &f, V3 up, V3 front) { V3 zb = up, yb = front * -1, xb = cross(yb, zb); Quat w = axes(xb * -1, yb, zb * -1); Quat i = f.worldFromStage.q; i = {-i.x, -i.y, -i.z, i.w}; reach[h].q = i * w; reach[h].turned = true; }
+static V3 headWas;
+static V3 onBody(const RigFrame &f, float side, float front, float high) { V3 c{std::sin(f.chest), 0, std::cos(f.chest)}, r = V3{-c.z, 0, c.x} * (rig.main() ? 1.f : -1.f); V3 eye = f.worldFromStage * headWas; return eye + r * side + c * front + V3{0, high, 0}; }
+static bool shaking = false; static int equip = -2; static int aimMode = 0; static float aimYaw = 0, aimPitch = 0; static bool shouldered = false;      /* aimMode: 1 a fixed direction, 2 the nearest person */
 static void tourStep() {
     if (tour.empty()) { FILE *f = fopen(getenv("TOUR"), "r"); char l[200]; while (f && fgets(l, sizeof l, f)) { std::vector<std::string> w; char *p = strtok(l, " \t\r\n"); while (p && *p != '#') { w.push_back(p); p = strtok(nullptr, " \t\r\n"); } if (!w.empty()) tour.push_back(w); } if (f) fclose(f); }
     int R = rig.main(), L = 1 - R; bool fp = last.flags & VR_FIRST_PERSON; tourTick++;
@@ -28,18 +40,48 @@ static void tourStep() {
     else if (w[0] == "stance") { if (last.stance == (int)num(1) && tourTime > 20) { next("ok"); return; } if (fp && tourTime % 24 < 6 && last.stance != (int)num(1)) t.stickY[R] = last.stance < num(1) ? -1 : 1; if (tourTime > 200) next("FAILED"); }
     else if (w[0] == "tap") { if (tourTime < 4) press(w[1]); if (tourTime > 10) next("ok"); }
     else if (w[0] == "hold") { for (size_t i = 1; i + 1 < w.size(); i++) press(w[i]); if (tourTime > atoi(w.back().c_str())) next("ok"); }
+    else if (w[0] == "push") { float a = num(2) * 0.0174533f; t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); for (size_t i = 3; i < w.size(); i++) press(w[i]); if (tourTime >= num(1)) next("ok"); }      /* the walking stick, for so many ticks, that way */
+    else if (w[0] == "shake") { shaking = tourTime < num(1); if (!shaking) next("ok"); }      /* both hands up and down, about four times a second */
+    else if (w[0] == "equip") { if (tourTime == 1) equip = (int)num(1); if (tourTime > 20) next(last.weapon == (int)num(1) ? "ok" : "FAILED"); }      /* without the list */
+    else if (w[0] == "shoulder") { shouldered = w.size() < 2 || w[1] != "off"; next("ok"); }
+    else if (w[0] == "aim") { aimMode = w.size() > 1; aimYaw = num(1) * 0.0174533f; aimPitch = num(2) * 0.0174533f; next("ok"); }
+    else if (w[0] == "snipeat") { last.other[0] = (int)num(1); last.other[1] = (int)num(2); last.other[2] = (int)num(3); last.other[3] = 1; aimMode = 2; float dx = last.other[0] - last.player[0], dz = last.other[2] - last.player[2]; tourLook = wrapPi(tourLook + wrapPi(std::atan2(dx, dz) - rig.frame(now()).headYaw) * 0.3f); t.touch[R] = true; if (tourTime % 40 > 34) t.trigger[R] = 1; if (tourTime >= num(4)) { aimMode = 0; next("ok"); } }
+    else if (w[0] == "snipe") { aimMode = 2; if (last.other[3]) { float dx = last.other[0] - last.player[0], dz = last.other[2] - last.player[2]; tourLook = wrapPi(tourLook + wrapPi(std::atan2(dx, dz) - rig.frame(now()).headYaw) * 0.3f); } t.touch[R] = true; if (tourTime % 40 > 34) t.trigger[R] = 1; if (tourTime >= num(1)) { aimMode = 0; next("ok"); } }
+    else if (w[0] == "punch") { int k = tourTime % 14; reach[R].on = k < 7; if (k < 7) { RigFrame f = rig.frame(now()); send(R, onBody(f, 0.1f, k < 2 ? 0.1f : 0.62f, -0.2f)); } if (tourTime >= num(1)) { reach[R] = {}; next("ok"); } }
     else if (w[0] == "look") { tourLook = num(1) * 0.0174533f; next("ok"); }
     else if (w[0] == "goal") { if (last.stage == w[1]) next("reached"); else if (!fp && tourTime % 40 < 3 && w.size() > 2) press(w[2]); }
     else if (w[0] == "first") { if (fp) next("ok"); else if (tourTime % 40 < 3 && w.size() > 1) press(w[1]); }
     else if (w[0] == "weapon" || w[0] == "item") {      /* the way you do it: tap the top button, pick with the stick, tap again */
         bool wp = w[0] == "weapon"; int have_ = wp ? last.weapon : last.item; bool open_ = wp ? rig.frame(now()).weaponsOpen : rig.frame(now()).itemsOpen; static int from = 0, moves = 0, sent = 0; if (tourTime == 1) from = 0, moves = w.size() > 3 ? (int)num(3) : 1; auto &btn = wp ? t.secondary[R] : t.secondary[L];
-        int k = tourTime - from; if (k == 1) sent = 0; if (k < 4) btn = true; else if (k > 12 && sent < moves) { if ((k - 13) % 14 < 4) t.stickX[R] = w.size() > 2 && w[2] == "left" ? -1 : 1; if ((k - 13) % 14 == 13) sent++; } else if (k > 12 && open_ && sent >= moves) btn = (k & 7) < 3; else if (k > 12 && !open_) { if (have_ == (int)num(1) && k > 24) next("ok"); else if (k > 40) { printf("[pick] %s after %d moves: %d\n", w[0].c_str(), moves, have_); from = tourTime, moves++; } }
+        int k = tourTime - from; if (k == 1) sent = 0; if (k < 4) btn = true; else if (k > 12 && sent < moves) { if ((k - 13) % 14 < 4) t.stickX[R] = w.size() > 2 && w[2] == "left" ? -1 : 1; if ((k - 13) % 14 == 13) sent++; } else if (k > 12 && open_ && sent >= moves) btn = (k & 7) < 3; else if (k > 12 && !open_) { static int calm = 0; calm = last.flags & VR_MENU || have_ != (int)num(1) ? 0 : calm + 1; if (calm > 8 && k > 24) next("ok"); else if (k > 60 && !calm) { printf("[pick] %s after %d moves: %d\n", w[0].c_str(), moves, have_); from = tourTime, moves++; } }
         if (tourTime > 6000) next("FAILED"); }
     else if (w[0] == "roam") {      /* anywhere, anyhow: walks, turns, crouches, uses, shoots; taps on through scenes */
         static float a = 0; static int what = 0; if (tourTime % 25 == 1) { a = rand() % 628 / 100.f; what = rand() % 12; tourLook = rand() % 628 / 100.f; }
-        if (fp) { t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); int k = tourTime % 25; if (k < 4) { if (what == 0) t.stickY[R] = -1; if (what == 1) t.stickY[R] = 1; if (what == 2) t.primary[R] = true; if (what == 3) t.trigger[R] = 1; if (what == 4) t.squeeze[R] = 1; if (what == 5) t.secondary[R] = true; if (what == 6) t.secondary[L] = true; } }
+        static int paused = 0; paused = fp && last.flags & VR_MENU && !rig.frame(now()).weaponsOpen && !rig.frame(now()).itemsOpen ? paused + 1 : 0; if (paused > 20) { if (paused % 20 < 3) t.menu = true; if (paused > 400) paused = 0; }
+        else if (fp) { t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); int k = tourTime % 25; if (k < 4) { if (what == 0) t.stickY[R] = -1; if (what == 1) t.stickY[R] = 1; if (what == 2) t.primary[R] = true; if (what == 3) t.trigger[R] = 1; if (what == 4) t.squeeze[R] = 1; if (what == 5) t.secondary[R] = true; if (what == 6) t.secondary[L] = true; } if (what == 7 || what == 8) { RigFrame f = rig.frame(now()); static int spot = 0; static const float at_[7][3] = {{0.19f, 0.02f, -0.74f}, {-0.13f, 0.12f, -0.36f}, {0.16f, -0.12f, 0.02f}, {-0.19f, 0.02f, -0.72f}, {0.13f, 0.12f, -0.36f}, {0, 0.07f, 0.09f}, {0, 0.09f, -0.10f}}; if (k == 1) spot = rand() % 7; int h = spot < 3 ? R : L; reach[h].on = k < 22; send(h, onBody(f, at_[spot][0], at_[spot][1], at_[spot][2])); reach[h].squeeze = k > 12 && k < 20; if (k > 22) reach[h] = {}; } else reach[0] = reach[1] = {}; }
         else { int k = tourTime % 40; if (k < 3) t.primary[R] = true; if (k > 20 && k < 24) t.menu = true; }
         if (tourTime > num(1)) next("done"); }
+    else if (w[0] == "reload") {      /* by hand, the whole way: grip, pull, let go, hip, a new one, in */
+        static int step_ = 0, at_ = 0; if (tourTime == 1) step_ = at_ = 0; int k = tourTime - at_; RigFrame f = rig.frame(now()); int g = last.gun; if (g < 0) { next("NO GUN"); return; } V3 mouth, out, front, side; well(f, g, mouth, out, front, side); float len = VR_SEATS[g].length * 0.001f; Reach &l = reach[L]; bool quick = w.size() > 1 && w[1] == "fast"; auto to = [&](int n) { step_ = n; at_ = tourTime; printf("[reload] %d step %d: magazine %d of %d, out %d, spare %d, tip %s\n", tourTick, n, last.magazine, last.mag_size, last.mag_out, last.spare, f.tip ? f.tip : "-"); };
+        if (step_ == 0) { fistAlong(L, f, out * -1, front); send(L, mouth + out * (len + 0.005f)); if (quick) to(4); else if (k > 6 && there(L)) to(1); }
+        else if (step_ == 1) { l.squeeze = true; send(L, mouth + out * (len + 0.005f)); if (k > 3) to(2); }
+        else if (step_ == 2) { send(L, mouth + out * (len + 0.15f)); if (there(L)) to(3); }
+        else if (step_ == 3) { l.squeeze = false; if (k > 3) to(4); }
+        else if (step_ == 4) { send(L, onBody(f, -0.19f, 0.02f, -0.72f)); if (k > 6 && there(L)) to(5); }
+        else if (step_ == 5) { l.squeeze = true; send(L, onBody(f, -0.19f, 0.02f, -0.72f)); if (k > 3) to(6); }
+        else if (step_ == 6) { fistAlong(L, f, out * -1, front); send(L, mouth + out * (len - 0.024f + 0.11f)); if (k > 6 && there(L)) to(7); }
+        else if (step_ == 7) { fistAlong(L, f, out * -1, front); send(L, mouth + out * (len - 0.024f - 0.004f)); if (k > 14) to(8); }
+        else if (step_ == 8) { l.squeeze = false; if (k > 4) { to(9); l = {}; next(last.magazine >= last.mag_size && !last.mag_out ? "ok" : "FAILED"); } }
+        if (tourTime > 300) next("FAILED"); }
+    else if (w[0] == "slot") {      /* hand to a place on the body, and grip */
+        RigFrame f = rig.frame(now()); std::string p = w.size() > 1 ? w[1] : ""; int h = p == "hip" || p == "back" || p == "belt" ? R : L; V3 at = p == "hip" ? onBody(f, 0.19f, 0.02f, -0.74f) : p == "belt" ? onBody(f, -0.13f, 0.12f, -0.36f) : p == "back" ? onBody(f, 0.16f, -0.12f, 0.02f) : p == "spare" ? onBody(f, -0.19f, 0.02f, -0.72f) : p == "pouch" ? onBody(f, 0.13f, 0.12f, -0.36f) : p == "brow" ? onBody(f, 0, 0.07f, 0.09f) : onBody(f, 0, 0.09f, -0.10f);
+        static int came = 0; if (tourTime == 1) came = 0; send(h, at); if (there(h) && !came && tourTime > 4) { came = tourTime; printf("[slot] %s: %s\n", p.c_str(), f.tip ? f.tip : "-"); } int k = came ? tourTime - came : 0; bool look = w.size() > 2 && w[2] == "look", keep = w.size() > 2 && w[2] == "keep"; if (w.size() > 2 && w[2] == "next" && k > 5 && k < 9) (h == R ? t.primary[R] : t.primary[L]) = true; int g = w.size() > 2 && w[2] == "next" ? k - 14 : k; reach[h].squeeze = came && g > 6 && (g < 10 || keep) && !look;
+        if (k > (w.size() > 2 && w[2] == "next" ? 32 : 18)) { if (!keep && !look) reach[h] = {}; printf("[slot] now weapon %d item %d life %d, props", last.weapon, last.item, last.life); for (int i = PROP_HIP; i < PROPS; i++) printf(" %d:%d..%d,%d..%d,%d..%d", last.prop_model[i], last.prop_lo[i][0], last.prop_hi[i][0], last.prop_lo[i][1], last.prop_hi[i][1], last.prop_lo[i][2], last.prop_hi[i][2]); printf(" items"); for (int i = 0; i < 24; i++) printf(" %d", last.items[i]); puts(""); next("ok"); } }
+    else if (w[0] == "bring") {      /* what the other hand holds, to the mouth, the eyes, over the head */
+        RigFrame f = rig.frame(now()); std::string p = w.size() > 1 ? w[1] : ""; send(L, p == "mouth" ? onBody(f, 0, 0.08f, -0.09f) : p == "eyes" ? onBody(f, 0, 0.08f, 0) : onBody(f, -0.1f, 0.05f, 0.25f)); if (tourTime > (w.size() > 2 ? num(2) : 24)) { reach[L] = {}; printf("[bring] now item %d life %d\n", last.item, last.life); next("ok"); } }
+    else if (w[0] == "poke") {      /* press something with the free hand's finger: x y z, straight ahead */
+        RigFrame f = rig.frame(now()); V3 d{std::sin(f.headYaw), 0, std::cos(f.headYaw)}, at{(float)num(1) * 0.001f, (float)num(2) * 0.001f, (float)num(3) * 0.001f}; fistAlong(L, f, {0, 1, 0}, d); send(L, at - d * (tourTime < 14 ? 0.30f : 0.055f)); if (tourTime > 24) { reach[L] = {}; next("done"); } }
+    else if (w[0] == "hands") { reach[0] = reach[1] = {}; next("back"); }
     else next("?"); }
 /* PLAY picks what the pretend player does; each starts at game tick 100. */
 static void player() {
@@ -77,14 +119,20 @@ static void player() {
     if (play == "burst") t.trigger[R] = k > 10 && k < 70 ? 1.f : 0;
     if (play == "throw") { int c = k % 70; if (k > 0) { t.trigger[R] = c > 5 && c < 40 ? 1.f : 0; if (c >= 32 && c < 44) { float u = (c - 32) / 12.f; hand = {0.18f * side, 0.15f - 0.25f * u, 0.1f - 0.7f * u}; t.velocity[R] = {0.4f, 2.0f, -6.0f}; } } }
     if (play == "aim") { t.touch[R] = true; }
-    t.head = {yawQuat(yaw) * Quat{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)}, at}; Pose flat{yawQuat(yaw), at};
+    t.head = {yawQuat(yaw) * Quat{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)}, at}; Pose flat{yawQuat(yaw), at}; headWas = at;
     float turnHand = play == "aim" ? 0.5f * std::sin(k * 0.05f) : 0.02f; t.grip[R] = flat * Pose{yawQuat(turnHand) * Quat{std::sin(0.02f), 0, 0, std::cos(0.02f)}, hand}; t.aim[R] = t.grip[R]; t.grip[R].q = t.grip[R].q * Quat{std::sin(0.42f), 0, 0, std::cos(0.42f)};      /* a Touch controller's handle leans back from where it points */
     t.grip[L] = flat * Pose{yawQuat(-0.35f * side) * Quat{std::sin(0.42f), 0, 0, std::cos(0.42f)} * Quat{0, 0, std::sin(0.12f * side), std::cos(0.12f)}, {-0.17f * side, -0.30f, -0.38f}}; 
     if (play == "watch") { pitch = -0.45f; t.head = {Quat{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)}, at}; V3 fingers{0.95f * side, 0.1f, -0.3f}, thumb{0, -0.55f, 0.83f}; fingers = normalize(fingers); thumb = normalize(thumb - fingers * dot(thumb, fingers));      /* forearm across the chest, back of the hand up */
         V3 y = fingers * -1, z = thumb * -1, x = cross(y, z); float w = std::sqrt(std::max(0.0001f, 1 + x.x + y.y + z.z)) / 2; Quat q{(y.z - z.y) / (4 * w), (z.x - x.z) / (4 * w), (x.y - y.x) / (4 * w), w}; t.grip[L] = {q, at + V3{0.02f * side, -0.24f, -0.34f}}; }
     if (play == "down") { pitch = -1.05f; t.head = {Quat{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)}, at}; if (k > 0 && k < 90) t.stickY[L] = 0.5f; }
-    t.aim[L] = t.grip[L]; t.squeeze[R] = 0.3f; }
-void script_input(VrInput *o) { player(); tick++; for (int i = 0; i < 3; i++) { part = i / 3.0; rig.sample(t, now()); } rig.input(*o); }
+    t.squeeze[R] = 0.3f;
+    if (play == "tour" && last.flags & VR_FIRST_PERSON) { Pose w = rig.frame(now()).worldFromStage; for (int h = 0; h < 2; h++) { Reach &c = reach[h]; V3 rest = w * t.grip[h].p; if (c.on || length(c.now_ - rest) < 3) { V3 want = c.on ? c.to : rest, d = want - c.now_; float l = length(d), most = 0.055f; if (l > 3) d = {}, c.now_ = want; else if (l > most) d = d * (most / l); if (!c.on && l < most) { c.now_ = want; } else { c.now_ = c.now_ + d; t.grip[h].p = inverse(w) * c.now_; } t.velocity[h] = rotate(Quat{-w.q.x, -w.q.y, -w.q.z, w.q.w}, d * 30); } else c.now_ = rest; if (c.turned && c.on) t.grip[h].q = c.q; if (c.on || c.squeeze) t.squeeze[h] = c.squeeze ? 1.f : 0; } }
+    if (shaking) { static int n = 0; n++; for (int h = 0; h < 2; h++) t.velocity[h] = {0, 1.7f * std::sin(n * 0.28f + h), 0}; }
+    t.aim[L] = t.grip[L];
+    if (play == "tour" && (aimMode || shouldered) && last.flags & VR_FIRST_PERSON) { V3 at_ = flat * (shouldered ? last.weapon == 4 ? V3{0.17f * side, -0.20f, -0.28f} : V3{0.032f * side, -0.137f, -0.30f} : hand), D{std::sin(aimYaw) * std::cos(aimPitch), std::sin(aimPitch), std::cos(aimYaw) * std::cos(aimPitch)}; if (!aimMode) D = rotate(yawQuat(yaw), {0, 0, -1}); else { Pose w = rig.frame(now()).worldFromStage, i = inverse(w);
+            if (aimMode == 2 && last.other[3]) { V3 p{last.other[0] * 0.001f, last.other[1] * 0.001f, last.other[2] * 0.001f}; D = normalize(p - w * at_); static int n = 0; if (n++ % 30 == 0) printf("[snipe] %x at %d %d %d, %.1f m\n", last.other[3], last.other[0], last.other[1], last.other[2], length(p - w * at_)); } D = rotate(i.q, D); }
+        float a = std::atan2(-D.x, -D.z), e = std::asin(clampf(D.y, -1, 1)); t.aim[R] = {yawQuat(a) * Quat{std::sin(e / 2), 0, 0, std::cos(e / 2)}, at_}; t.grip[R] = t.aim[R]; t.grip[R].q = t.grip[R].q * Quat{std::sin(0.42f), 0, 0, std::cos(0.42f)}; if (shouldered) { t.grip[L] = t.grip[R]; t.grip[L].p = at_ + rotate(t.aim[R].q, {0.0f, 0.0f, -0.36f}); t.aim[L] = t.grip[L]; } } }
+void script_input(VrInput *o) { player(); tick++; for (int i = 0; i < 3; i++) { part = i / 3.0; rig.sample(t, now()); } rig.input(*o); if (equip >= -1) { o->set_weapon = equip; equip = -2; } }
 void script_scene(const VrScene *s) { last = *s; part = 0.5; rig.scene(*s, now()); part = 0; }
 void script_pad(HostPad *o) { rig.pad(*o); }
 const void *script_tracked(uint32_t *n) { *n = sizeof t; return &t; }

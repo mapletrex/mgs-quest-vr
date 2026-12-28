@@ -9,6 +9,13 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
     if (f.firstPerson) {
         if (f.weaponsOpen) { M = {{"Stick", "Either stick: pick a weapon", true}, {upper(m), "Take it"}, {"Trigger", "Take it"}}; O = {{"Stick", "Either stick: pick a weapon", true}}; return; }
         if (f.itemsOpen) { O = {{"Stick", "Either stick: pick an item", true}, {upper(o), "Take it"}, {"Trigger", "Take it"}}; M = {{"Stick", "Either stick: pick an item", true}, {lower(m), "Use it now (ration, medicine)"}}; return; }
+        if (f.ride == RIDE_ROPE) { O = {{"Stick", "Left, right along the wall"}, {"Stick", "Up: stay at this height"}}; M = {{lower(m), "Hold: kick off and drop", true}, {upper(m), "Duck to the wall"}, {"Stick", "Turn"}}; return; }
+        if (f.ride == RIDE_JEEP) { M = {{"Hand", "Point: the gun follows"}, {"Trigger", "Fire", true}}; O = {{"Trigger", "Fire"}}; return; }
+        if (f.ride == RIDE_FIGHT) { M = {{"Fists", "Punch him for real", true}, {lower(m), "Punch, kick"}, {upper(m), "Crouch, roll"}, {"Grip", "Grab, throw"}}; O = {{"Stick", "Move"}, {"Grip", "Grab, throw"}}; return; }
+        if (f.ride == RIDE_TABLE) { M = {{"Hands", "Shake them: hold on", true}, {lower(m), "Or tap it fast"}, {upper(m), "Skip the talking"}}; O = {{"Hands", "Shake them: hold on", true}, {lower(o), "Hold 2 seconds: give up"}}; return; }
+        if (fl & VR_PANEL) { M = {{"Finger", "Press a floor button", true}, {"Stick", "Or pick a floor"}, {lower(m), "Go there"}, {upper(m), "Leave it"}}; O = {{"Finger", "Press a floor button", true}}; return; }
+        if (f.sight == SCOPE_RIFLE) { M = {{"Eye", "Bring the scope to your eye"}, {"Trigger", "Pull: fire"}, {upper(m), "Weapons. Hold: put away"}}; O = {{"Hand", "On the barrel: steadier", true}, {upper(o), "Items: Diazepam calms your hands"}, {lower(o), "Codec radio"}}; hand[0].push_back({"Menu", "Pause. Hold: options"}); return; }
+        if (f.sight == SCOPE_LAUNCHER) { M = {{"Hand", "Keep the mark on it until it locks"}, {"Trigger", "Pull: fire"}, {upper(m), "Weapons. Hold: put away"}}; O = {{"Hand", "On the tube: steadier"}, {upper(o), "Items"}, {lower(o), "Codec radio"}}; hand[0].push_back({"Menu", "Pause. Hold: options"}); return; }
         if (fl & VR_HOLDING) { M = {{"Grip", "Keep hold. Squeeze again: choke", true}}; O = {{"Stick", "Drag him"}, {"Grip", "Keep hold. Squeeze again: choke", true}}; return; }
         const char *fire = "Punch"; switch (f.weapon) { case SOCOM: fire = "Rest finger: aim. Pull: shoot"; break; case FAMAS: fire = "Hold to fire"; break; case GRENADE: case STUN: case CHAFF: fire = "Hold, swing, let go: throw"; break; case NIKITA: fire = "Launch a missile"; break;
             case STINGER: case RIFLE: fire = "Rest finger: look through it"; break; case CLAYMORE: fire = "Put down a mine"; break; case C4: fire = "Stick on a charge"; break; default: break; }
@@ -17,6 +24,8 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
         M.push_back({upper(m), f.weapon < 0 ? "Weapons. Hold: draw" : "Weapons. Hold: put away", (a & ASK_EMPTY) != 0});
         M.push_back({"Stick", f.stance == 0 ? "Turn. Down or click: crouch" : f.stance == 1 ? "Down: lie down. Up: stand" : "Turn. Up: get up"});
         O.push_back({"Stick", "Walk. All the way: run"}); O.push_back({lower(o), a & ASK_CALL ? "Answer the call" : "Codec radio", (a & ASK_CALL) != 0}); O.push_back({upper(o), f.item < 0 ? "Items. Hold: put on" : "Items. Hold: take off", (a & (ASK_HEAL | ASK_GAS)) != 0});
+        if (s.gestures && s.bodyGear && f.carries) M.push_back({"Grip", "At hip, shoulder, chest: weapons"});
+        if (s.gestures && f.gun >= 0 && s.reloadByHand) O.push_back({"Grip", "Under the gun: magazine"}); else if (s.gestures && s.bodyGear && f.pouch) O.push_back({"Grip", std::string("At your ") + side(m) + " chest: items"});
         if (a & ASK_GRAB) for (int h : {0, 1}) hand[h].insert(hand[h].begin(), {"Grip", "Grab the guard", true});
         hand[0].push_back({"Menu", "Pause. Hold: options"}); return; }
     /* big screen */
@@ -24,13 +33,17 @@ void Guide::labels(const RigFrame &f, const RigSettings &s, bool options) {
     else if (fl & VR_SCENE) M = {{upper(m), "Skip the scene"}};
     else if (f.scope && (f.weaponsOpen || f.itemsOpen)) { M = {{"Stick", "Either stick: pick one", true}, {f.weaponsOpen ? upper(m) : upper(o), "Take it"}}; O = {{"Stick", "Either stick: pick one", true}}; }
     else if (f.scope) { M = {{"Hand", "Point to aim"}, {"Trigger", "Pull: fire"}, {lower(m), "Zoom in"}, {upper(m), "Weapons. Hold: put away"}}; O = {{"Stick", "Fine aim"}, {lower(o), "Zoom out"}, {upper(o), "Items"}}; }
-    else if (fl & VR_PLAYER && (f.item == 1 || f.item == 12)) { O = {{"Stick", "Look around"}, {upper(o), "Put it away"}}; M = {{lower(m), "Zoom in"}, {upper(m), "Zoom out"}}; if (f.item == 12) M.push_back({"Trigger", "Take a picture"}); }
+    else if (fl & VR_PLAYER && (f.item == 1 || f.item == 12)) { O = {{"Head", "Look around"}, {"Stick", "Fine aim"}, {upper(o), "Put it away"}}; M = {{lower(m), "Zoom in"}, {upper(m), "Zoom out"}}; if (f.item == 12) M.push_back({"Trigger", "Take a picture"}); }
     else if (fl & VR_PLAYER && !(fl & (VR_MENU | VR_GAME_OVER))) { O = {{"Stick", "Move"}, {lower(o), "Square"}, {upper(o), "Triangle"}, {"Grip", "L1   Trigger: L2"}, {"Click", "Select"}}; M = {{lower(m), "Circle: action"}, {upper(m), "Cross: crouch"}, {"Trigger", "Square: weapon"}, {"Grip", "R1"}}; }
     else { O = {{"Stick", "Move"}, {lower(o), "Square"}, {upper(o), "Triangle"}}; M = {{lower(m), "Choose"}, {upper(m), "Back"}}; }
     hand[0].push_back({"Menu", "Start. Hold: options"}); }
 /* One thing at a time, the most urgent first. Reminders go quiet after a few seconds; offers stay as long as they hold. */
 bool Guide::ask(const RigFrame &f, const RigSettings &s, double now, float dt) {
     int m = s.leftHanded ? 0 : 1, o = 1 - m; uint32_t a = f.ask; if (!f.firstPerson || f.flags & VR_MENU || f.weaponsOpen || f.itemsOpen) { holdId = -1; return false; }
+    if (f.ride) { holdId = -1; if (lastRide != f.ride) { lastRide = f.ride; rideShown = 0; } rideShown += dt; if (rideShown > 9) return false; prompt = f.ride == RIDE_TABLE ? Hint{"Hands", std::string("Shake both hands, or tap ") + lower(m) + " fast, to stay alive", true} : f.ride == RIDE_ROPE ? Hint{lower(m), "Hold it: kick off the wall and drop. Watch for steam and the Hind", true} : f.ride == RIDE_JEEP ? Hint{"Trigger", "Point with your hand and fire", true} : Hint{"Fists", "Punch for real, or press " + std::string(lower(m)), true}; title.clear(); return true; } lastRide = 0;
+    if (!f.sight) lastSight = 0; else { if (lastSight != f.sight) { lastSight = f.sight; sightShown = 0; } sightShown += dt; if (sightShown < 7 && !(a & ASK_CALL)) { holdId = -1; prompt = f.sight == SCOPE_RIFLE ? Hint{"Eye", "Bring the scope to your eye, other hand on the barrel", true} : Hint{"Hand", "Point the launcher, hold the mark on the target until it locks", true}; title.clear(); return true; } }
+    if (f.flags & VR_PANEL) { holdId = -1; prompt = {"Finger", std::string("Press a floor button. Or stick and ") + lower(m)}; prompt.hot = true; title.clear(); return true; }
+    if (f.tip && !(a & (ASK_CALL | ASK_GRAB)) && !(f.flags & VR_HOLDING)) { holdId = -1; prompt = {f.tipKey, f.tip, true}; title.clear(); return true; }      /* what your hand is at right now */
     std::string up = upper(m), item = upper(o); const struct { bool on; bool urgent; float limit; Hint h; } P[] = {
         {(a & ASK_CALL) != 0, true, 1e9f, {lower(o), "Codec call: answer it"}}, {(f.flags & VR_HOLDING) != 0, true, 6, {"Grip", "Keep hold. Squeeze again and again to choke him"}}, {(a & ASK_GRAB) != 0, true, 1e9f, {"Grip", "Squeeze to grab the guard"}},
         {(a & ASK_ACTION) != 0, true, 1e9f, {lower(m), "Use what is in front of you"}}, {(a & ASK_GAS) != 0, true, 8, {item, "Running out of air: press " + item + " and pick the gas mask"}}, {(a & ASK_HEAL) != 0, true, 8, {item, "Badly hurt: press " + item + ", pick a ration, press " + lower(m)}},
@@ -40,6 +53,12 @@ bool Guide::ask(const RigFrame &f, const RigSettings &s, double now, float dt) {
     if (pick < 0 && holdId >= 0 && now < holdUntil) return true;                             /* no flicker when standing on the edge */
     if (pick < 0) { holdId = -1; return false; }
     shownFor[pick] += dt; if (pick != holdId) { holdId = pick; } holdUntil = now + 0.4; prompt = P[pick].h; prompt.hot = true; title.clear(); return true; }
+/* Things worth knowing the first time they matter: said once, for a few seconds. */
+bool Guide::gear(const RigFrame &f, const RigSettings &s, float dt) {
+    if (!s.gestures || lesson < LESSONS || praise > 0 || !f.firstPerson || !(f.flags & VR_FREE) || f.flags & (VR_MENU | VR_ALERT) || f.weaponsOpen || f.itemsOpen) return false; std::string L = side(s.leftHanded ? 1 : 0), R = side(s.leftHanded ? 0 : 1);
+    struct { bool on, done; Hint h; } T[] = {{s.reloadByHand && f.gun >= 0, f.reloads > 0, {"Grip", "Reload by hand: grab the magazine under the gun with your " + L + " hand and pull"}}, {s.bodyGear && f.weapon < 0 && f.carries, f.weapon >= 0, {"Grip", "Your weapons are on you: reach to your " + R + " hip and squeeze"}}, {s.bodyGear && f.pouch && f.item < 0, false, {"Grip", "Your items hang on your " + R + " chest: take one with your " + L + " hand"}}};
+    for (int i = 0; i < 3; i++) { if (tips >> i & 1 || !T[i].on) continue; if (tipNow != i) { tipNow = i; tipShown = 0; } tipShown += dt; if (T[i].done || tipShown > 11) { tips |= 1 << i; continue; } prompt = T[i].h; prompt.hot = true; title = "Good to know"; return true; }
+    return false; }
 void Guide::teach(const RigFrame &f, const Tracked &t, const RigSettings &s, float dt) {
     if (praise > 0) { praise -= dt; prompt = {"OK", praised, true}; title.clear(); return; }
     if (lesson < 0 || lesson >= LESSONS || !f.firstPerson || !(f.flags & VR_FREE) || f.flags & VR_MENU) return;
@@ -66,4 +85,6 @@ void Guide::update(const RigFrame &f, const Tracked &t, const RigSettings &s, bo
     if (now < noticeUntil) { prompt = {"!", noticeText, true}; return; }
     if (options || !prompts) return;
     if (ask(f, s, now, dt)) { if (prompt.key.empty()) prompt = kept; kept = prompt; return; }
+    if (f.reloads > 0) tips |= 1;
+    if (gear(f, s, dt)) return;
     teach(f, t, s, dt); }

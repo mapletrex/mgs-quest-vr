@@ -75,6 +75,7 @@ void host_vr_scene(const VrScene *s) { static TickClock clock; double now = cloc
 
 static struct sigaction oldAction[NSIG]; static pthread_t gameId;
 static void crashed(int s, siginfo_t *i, void *u) {
+    if ((s == SIGSEGV || s == SIGBUS) && pthread_equal(pthread_self(), gameId) && image_low_access(u)) { if (image_note[0]) { int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND); if (fd >= 0) { if (write(fd, image_note, strlen(image_note)) && write(fd, "\n", 1)) {} close(fd); } } return; }
     if (pthread_equal(pthread_self(), gameId) && image_recover(u)) { static int told = 0; if (told < 60) { told++; char b[300]; const uint32_t *v = (const uint32_t *)(uintptr_t)image_symbol("vr_shield"); int n = snprintf(b, sizeof b, "CAUGHT signal %d at %08x in %s\n", s, v[3], image_where(v[2])); int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND); if (fd >= 0) { if (write(fd, b, n)) {} close(fd); } snprintf(shared.caught, sizeof shared.caught, "%s", image_where(v[2])); shared.caughtCount++; } return; }
     ucontext_t *c = (ucontext_t *)u; uint64_t pc = c->uc_mcontext.pc, lr = c->uc_mcontext.regs[30], fp = c->uc_mcontext.regs[29]; char b[400]; int fd = open((shared.home + "/log.txt").c_str(), O_WRONLY | O_APPEND);
     auto put = [&](int n) { if (fd >= 0 && write(fd, b, std::min<int>(n, sizeof b)) < 0) {} __android_log_write(ANDROID_LOG_ERROR, "snakevr", b); };

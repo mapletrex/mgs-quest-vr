@@ -92,6 +92,30 @@ int image_recover(void *u) {
     c->uc_mcontext.regs[0] = 1; c->uc_mcontext.sp = s->sp; c->uc_mcontext.pc = s->x[11];
     struct _aarch64_ctx *r = (void *)c->uc_mcontext.__reserved; if (r->magic == FPSIMD_MAGIC) { struct fpsimd_context *f = (void *)r; for (int i = 0; i < 8; i++) f->vregs[8 + i] = s->d[i]; }
     return 1; }
+/* The PS1 has ordinary memory at address 0, and here and there the game reads through a pointer that is not set yet. There that did nothing; here
+ * it would be a crash. So a load or store in the first 64 KB is carried out on a private block instead, and the game goes on with the next instruction. */
+static uint8_t low[0x10000 + 32]; char image_note[128];                                    /* image_note: the place, the first time it does that; else empty */
+int image_low_access(void *u) {
+    ucontext_t *c = u; mcontext_t *m = &c->uc_mcontext; image_note[0] = 0; if (m->fault_address >= 0x10000 || m->pc >> 32 || m->pc < image_base()) return 0;
+    uint32_t i = *GP(uint32_t, m->pc), rn = i >> 5 & 31, rt = i & 31, rt2 = 0, n = 1, bytes, sign = 0, wide = 1, load, fp = i >> 26 & 1; if ((i & 0x0A000000) != 0x08000000) return 0;
+    uint64_t base = rn == 31 ? m->sp : m->regs[rn], at = base, after = base; int kind = i >> 28 & 3;
+    if (kind == 2) { int opc = i >> 30, index = i >> 23 & 3, imm = (int)(i << 10) >> 25; n = 2; rt2 = i >> 10 & 31; load = i >> 22 & 1; bytes = fp ? 4u << opc : opc == 2 ? 8 : 4; if (!fp && opc == 1) sign = 1; if (opc == 3) return 0; after = base + (int64_t)imm * bytes; if (index != 1) at = after; if (index == 0 || index == 2) after = base; }
+    else if (kind == 3) { int size = i >> 30, opc = i >> 22 & 3, scale = size; if (fp) { if (opc & 2) { if (size) return 0; scale = 4; } load = opc & 1; } else { if (size == 3 && opc == 2) { m->pc += 4; return 1; } load = opc != 0; sign = opc >= 2; wide = opc != 3; } bytes = 1u << scale;
+        if (i >> 24 & 1) at = base + ((uint64_t)(i >> 10 & 4095) << scale);
+        else if (!(i >> 21 & 1)) { int imm = (int)(i << 11) >> 23, index = i >> 10 & 3; if (index != 1) at = base + (int64_t)imm; if (index & 1) after = base + (int64_t)imm; }
+        else if ((i >> 10 & 3) == 2) { int rm = i >> 16 & 31, option = i >> 13 & 7; uint64_t x = rm == 31 ? 0 : m->regs[rm]; if (option == 2) x = (uint32_t)x; else if (option == 6) x = (uint64_t)(int64_t)(int32_t)x; at = base + (i >> 12 & 1 ? x << scale : x); }
+        else return 0; }
+    else return 0;
+    if (at + bytes * n > 0x10000) return 0;
+    struct _aarch64_ctx *r = (void *)m->__reserved; struct fpsimd_context *f = r->magic == FPSIMD_MAGIC ? (void *)r : 0; if (fp && !f) return 0;
+    for (uint32_t k = 0; k < n; k++) { uint32_t t = k ? rt2 : rt; uint8_t *p = low + at + k * bytes;
+        if (fp) { if (load) { f->vregs[t] = 0; memcpy(&f->vregs[t], p, bytes); } else memcpy(p, &f->vregs[t], bytes); }
+        else if (!load) { uint64_t v = t == 31 ? 0 : m->regs[t]; memcpy(p, &v, bytes); }
+        else { uint64_t v = 0; memcpy(&v, p, bytes); if (sign) { int s = 64 - 8 * bytes; v = (uint64_t)((int64_t)(v << s) >> s); if (!wide) v = (uint32_t)v; } if (t != 31) m->regs[t] = v; } }
+    if (after != base) { if (rn == 31) m->sp = after; else m->regs[rn] = after; }
+    static uint32_t seen[256]; static int n_seen; uint32_t pc = (uint32_t)m->pc; int old = 0; for (int k = 0; k < n_seen; k++) if (seen[k] == pc) old = 1;
+    if (!old && n_seen < 256) { seen[n_seen++] = pc; snprintf(image_note, sizeof image_note, "[low] %s %s %x", image_where(pc), load ? "reads" : "writes", (unsigned)at); }
+    m->pc += 4; return 1; }
 char *image_scratch(void) { return GP(char, stack_top); }
 uint32_t image_base(void) { return LINKED_AT + slide; }
 uint32_t image_call(uint32_t fn, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return image_enter(fn, a, b, c, d, stack_top); }

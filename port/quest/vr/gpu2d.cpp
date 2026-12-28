@@ -138,7 +138,8 @@ void Gpu2D::commands(const void *data, unsigned size) {
         case 2: draw(p, n); break;
         case 3: upload(p, n); break;
         case 4: move(a); break;
-        case 5: { int w = a[2], h = a[3]; size_t at = replies.size(); if (w <= 0 || h <= 0 || w > W || h > H) break; replies.resize(at + w * h * 4); glBindFramebuffer(GL_FRAMEBUFFER, vramFbo); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(a[0], a[1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, &replies[at]); break; }
+        case 5: { int w = a[2], h = a[3]; size_t at = replies.size(); if (w <= 0 || h <= 0 || w > W || h > H) break; replies.resize(at + w * h * 4);
+            if (a[0] >= 768 && a[1] >= 196 && a[0] + w <= 1024 && a[1] + h <= 256) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { uint16_t c = shadow[a[1] + j][a[0] + i]; uint8_t *o = &replies[at + (j * w + i) * 4]; o[0] = (c & 31) << 3; o[1] = (c >> 5 & 31) << 3; o[2] = (c >> 10 & 31) << 3; o[3] = c & 0x8000 ? 255 : 0; } break; }      /* palettes: nothing is ever drawn there, so no need to wait for the graphics chip */ glBindFramebuffer(GL_FRAMEBUFFER, vramFbo); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(a[0], a[1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, &replies[at]); break; }
         case 7: frame((const uint32_t *)a); break;
         case 8: clear(a); break;
         case 100: layer = a[0]; if (layer == 1) { fade = fadeNow; fadeNow = 0; glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); hudDrawn = true; } break;

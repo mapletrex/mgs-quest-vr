@@ -12,6 +12,7 @@ export P=$R/vendor/psyz/psyz/src; export V=$R/vendor/psyz/psyz; mkdir -p "$O/obj
   ls "$R"/src/*.c | grep -vE '/(main|mgs_threads|mgs_crash_win32|mgs_godot_[a-z_]*)\.c' | sed 's/^/host /'
   ls "$ROOT"/port/quest/image/*.c | sed 's/^/quest /'
   [ -z "${VR_TEST_SCENE:-}" ] || echo "quest $ROOT/port/quest/test/testscene.c"
+  [ -z "${VR_TRACE:-}" ] || echo "quest $ROOT/port/quest/test/poke.c"
   [ -z "${VR_BOUNDS:-}" ] || echo "quest $ROOT/port/quest/test/bounds.c"
 } | sort -u > "$O/sources.txt"
 printf '#define MGS_RELEASE_VERSION "0.3.1-quest"\n#define MGS_BUILD_COMMIT "quest"\n' > "$O/src/mgs_build.h"

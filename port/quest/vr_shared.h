@@ -8,9 +8,19 @@ enum {                                                   /* VrScene.flags */
     VR_PLAYER = 1, VR_FIRST_PERSON = 2, VR_ALERT = 4, VR_AIMING = 8, VR_INTRUDE = 16, VR_PAD_OFF = 32,
     VR_BOX = 64, VR_CLIMB = 128, VR_ON_WALL = 256, VR_NVG = 512, VR_THERMAL = 1024, VR_MENU = 2048, VR_GAME_OVER = 4096, VR_RELEASE_FIRE = 8192,
     VR_RADAR_MAP = 16384, VR_RADAR_ON = 32768, VR_LOADING = 65536,
-    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576 };     /* you move him directly / he holds a guard / Codec open / cutscene */
-enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024 };   /* VrScene.ask: what can be done right now */
-enum { PART_PLAYER = 1, PART_RIGHT_HAND = 2, PART_OTHER_HELD = 4, PART_BOTH_FACES = 8 };   /* VrPart.flags */
+    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride */
+enum { RIDE_NONE, RIDE_ROPE, RIDE_JEEP, RIDE_FIGHT, RIDE_TABLE };         /* VrScene.ride: down the tower on a rope, at the gun of the jeep, the last fight, strapped to the table. He has other controls there. */
+enum { SCOPE_NONE, SCOPE_RIFLE, SCOPE_LAUNCHER };                             /* VrScene.scope: aiming with the sniper rifle or the Stinger, from his own eyes */
+enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024, ASK_TOUCH_LEFT = 2048, ASK_TOUCH_RIGHT = 4096 };   /* VrScene.ask: what can be done right now */
+enum { PART_PLAYER = 1, PART_RIGHT_HAND = 2, PART_OTHER_HELD = 4, PART_BOTH_FACES = 8, PART_PROP = 16 };   /* VrPart.flags */
+/* Things the app places itself, drawn with the game's own models. Slots: where they are used; models: what they show. */
+enum { PROP_MAG_HAND, PROP_MAG_GUN, PROP_MAG_POUCH, PROP_MAG_FALL, PROP_HIP, PROP_BACK, PROP_BELT, PROP_ITEM, PROP_HELD, PROPS };
+enum { MODEL_NONE, MODEL_MAGAZINE, MODEL_MAGAZINE_LONG, MODEL_SOCOM, MODEL_FAMAS, MODEL_RIFLE, MODEL_NIKITA, MODEL_STINGER, MODEL_GRENADE, MODEL_CANISTER, MODEL_CLAYMORE, MODEL_C4, MODEL_GOGGLES, MODEL_MASK, MODEL_CIGAR, MODEL_PACK, MODEL_CRATE, MODEL_SILENCER, MODEL_BANDANA, MODELS };
+enum { MAG_NOTHING, MAG_OUT, MAG_IN_NEW, MAG_IN_SAME };                                      /* VrInput.mag: what your hands did with the magazine */
+/* Where a magazine sits, in the space of the hand that holds the gun (mm; -Y along the barrel, Z up). y0..z1: the faces of the rifle's model that are its magazine. */
+typedef struct { float mouth_y, mouth_z, axis_y, axis_z, length, rail; short y0, y1, z0, z1; } VrSeat;
+enum { VR_SEAT_SOCOM, VR_SEAT_FAMAS, VR_SEAT_MP5 };
+static const VrSeat VR_SEATS[3] = {{-81.1f, 30.6f, 0.347f, -0.938f, 78, 62, 0, 0, 0, 0}, {64, 35, 0.042f, -0.999f, 96, 70, 30, 98, -66, 38}, {-196.5f, 64, -0.390f, -0.921f, 150, 85, -273, -182, -85, 81}};
 typedef struct {                                          /* one of Snake's arms, as pieces of his model; -1: unknown */
     int32_t upper, fore, hand; float shoulder[3], elbow[3], wrist[3], palm[3], thick;     /* where each joint sits in the piece above it (mm); palm in the hand piece; thick: half the forearm's width */
 } VrArm;
@@ -34,9 +44,16 @@ typedef struct {
     int32_t player[3], foot, facing, stance, weapon, item, ammo, magazine, life, life_max;
     float granted[2];                                     /* how much of the step you asked for the game allowed */
     float run_speed;                                      /* mm per tick his own running covers; 0 until seen */
-    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn; int32_t ceiling; int32_t other[4];      /* other: nearest person, filled in by test builds only */   /* ceiling: height of what is overhead, 32000 if nothing */   /* arms and legs: left, right; root_turn: his heading this tick */
+    uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn;      /* arms and legs: left, right; root_turn: his heading this tick */
+    int32_t ride, carrier;                                /* carrier: heading of what carries you (the jeep), turns you with it */
+    int32_t ceiling;                                      /* height of what is overhead, 32000 if nothing */
+    int32_t other[4];                                     /* nearest person, filled in by test builds only */
+    int16_t weapons[10], items[24];                       /* rounds or pieces left; weapons -1, items 0: not yours; -2: cannot be used right now */
+    int32_t gun, mag_size, mag_out, spare;                /* gun: which VR_SEATS, -1 none; mag_out: no magazine in it; spare: rounds left beside those in the gun */
+    int32_t prop_model[PROPS]; int16_t prop_lo[PROPS][3], prop_hi[PROPS][3];      /* what was drawn and how big it is */
     float hand[12];                                       /* where the held item was this tick */
     float fog_start, fog_range;                           /* metres; range 0: no fog */
+    int32_t scope; float zoom, sway[2];                   /* zoom: 320 is the plain view; sway: how his unsteady hands turn the aim (yaw, pitch, 4096 units) */
     int32_t background[3]; char stage[12];
 } VrScene;
 typedef struct {                                          /* app to game, sampled at the start of a tick */
@@ -57,6 +74,13 @@ typedef struct {                                          /* app to game, sample
     uint32_t second_port;                                 /* controller in port 2 */
     uint32_t steer;                                       /* scope and launcher views follow the hand */
     int32_t steer_yaw, steer_pitch;
+    int16_t prop[PROPS];                                  /* models wanted this tick */
+    uint32_t finger_on[2]; float finger[2][3];            /* both index fingertips, world */
+    uint32_t ride;                                        /* rope, jeep and last fight from his own eyes too */
+    float barrel[2];                                      /* where a scoped weapon points: heading, and down; 4096 a turn */
+    uint32_t scope_by_hand;                               /* sniper rifle and Stinger are aimed like the real thing, not on the big screen */
+    uint32_t by_hand, mag, mag_gone;                      /* reloading is done by hand; what just happened to the magazine; do not draw the one that is part of the rifle */
+    int32_t set_weapon, set_item, use_item;               /* taken from or put back on the body: -2 no change, -1 nothing; use_item: eaten or swallowed, -1 none */
 } VrInput;
 #ifdef __cplusplus
 extern "C" {

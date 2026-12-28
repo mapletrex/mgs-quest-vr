@@ -11,9 +11,8 @@ static V3 spin(V3 v, V3 axis, float a) { float c = std::cos(a), s = std::sin(a);
 static V3 about2(V3 v, float a) { float c = std::cos(a), q = std::sin(a); return {v.x * c + v.z * q, v.y, -v.x * q + v.z * c}; }
 void Body::solve(const VrScene &s, float (*m)[12], int n, const BodyDrive &d, float dt) {
     const VrArm &R = s.arm[1], &L = s.arm[0]; if (R.hand < 0 || s.torso < 0 || R.hand >= n || s.torso >= n) return;
-    /* The chest turns after the head: it follows at once when you walk, and lets you glance around when you stand. */
     if (!known) { known = true; yaw = d.headYaw; }
-    float off = wrapPi(d.headYaw - yaw), speed = length(d.travel), slack = s.stance == VR_GROUND ? 0.35f : speed > 0.2f ? 0.05f : 0.6f, over = std::fabs(off) > slack ? off - (off > 0 ? slack : -slack) : 0; yaw = wrapPi(yaw + over * clampf(dt * 9, 0, 1)); if (std::fabs(wrapPi(d.headYaw - yaw)) > 1.4f) yaw = wrapPi(d.headYaw - (off > 0 ? 1.4f : -1.4f));
+    float speed = length(d.travel); yaw = d.chestKnown ? d.chest : chestTurn(yaw, d.headYaw, speed, s.stance == VR_GROUND, dt);
     V3 face{std::sin(yaw), 0, std::cos(yaw)};
     /* Move the whole body so its shoulders sit where yours are: a hand and a half below your eyes, a little behind. */
     V3 neck = L.hand >= 0 ? (at(m[s.torso], vec(L.shoulder)) + at(m[s.torso], vec(R.shoulder))) * 0.5f : at(m[s.torso], s.neck >= 0 ? vec(s.neck_at) : V3{0, 400, 0}), headFwd{std::sin(d.headYaw), 0, std::cos(d.headYaw)};

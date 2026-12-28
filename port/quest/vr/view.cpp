@@ -21,13 +21,26 @@ void Viewer::paint() {
             float x = (p.w - full) / 2, y = titleText.empty() ? 56.f : 84.f; float top = titleText.empty() ? y - 16 : 10; p.box(x - 24, top, full + 48, y + size + 20 - top, 0x04110E, 0.8f); if (!titleText.empty()) p.text((p.w - p.width(34, titleText)) / 2, 16, 34, 0x7FD9C0, titleText); x = chip(p, x, y, size, promptText); p.text(x, y + 1, size, 0xF2FFFA, promptText.text); p.end(); } } }
 Pose Viewer::besideHand(int h) const {                          /* above the hand, turned to face you */
     V3 eye = t.head.p, side = rotate(t.head.q, {h ? 1.f : -1.f, 0, 0}); side.y = 0; side = normalize(side); V3 at = t.grip[h].p + side * (f.firstPerson ? 0.075f : 0.16f) + V3{0, 0.115f + (f.firstPerson ? f.handShift[h] : 0.01f), 0}, to = normalize(eye - at); float a = headingOf(to), up = std::asin(clampf(to.y, -1, 1)); return {yawQuat(a) * Quat{std::sin(-up / 2), 0, 0, std::cos(-up / 2)}, at}; }
+/* Through the rifle's scope: the same world once more, from the front of the scope, magnified as far as the game zooms. Its own barrel and your hands stay out of it. */
+void Viewer::lens() {
+    const int N = 1024; if (!lensTex) { glGenTextures(1, &lensTex); glBindTexture(GL_TEXTURE_2D, lensTex); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, N, N); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenRenderbuffers(1, &lensDepth); glBindRenderbuffer(GL_RENDERBUFFER, lensDepth); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, N, N); glGenFramebuffers(1, &lensFbo); glBindFramebuffer(GL_FRAMEBUFFER, lensFbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, lensTex, 0); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, lensDepth); }
+    const float *b = f.bone[rig->main()].m; auto on = [&](float y, float z) { return V3{b[1] * y + b[2] * z + b[3], b[5] * y + b[6] * z + b[7], b[9] * y + b[10] * z + b[11]} * 0.001f; }; V3 back = on(74, 137), front = on(-276, 137), at = world->headBlocked(back, front) ? back : front;
+    V3 d{std::sin(f.sightYaw) * std::cos(f.sightPitch), std::sin(f.sightPitch), std::cos(f.sightYaw) * std::cos(f.sightPitch)}, z = d * -1, up = normalize(V3{b[2], b[6], b[10]}), x = normalize(cross(up, z)), y = cross(z, x); float half = std::atan(108.f / std::max(f.sightZoom, 200.f));
+    glBindFramebuffer(GL_FRAMEBUFFER, lensFbo); glViewport(0, 0, N, N); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    world->draw({toMat(inverse(Pose{fromAxes(x, y, z), at})), projection({-half, half, half, -half}, 0.05f, 150)}, world->bright, true); const GLenum gone = GL_DEPTH_ATTACHMENT; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &gone); }
 void Viewer::begin(double now, const Tracked &tracked) {
     float dt = last > 0 ? clampf(float(now - last), 0, 0.1f) : 0; last = now; t = tracked; f = rig->frame(now); haveScreen = gpu->latestScreen(screen); haveHud = gpu->latestHud(hud); world->smooth = rig->settings.smoothTextures;
-    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; }
+    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson && f.ride != RIDE_ROPE && f.ride != RIDE_JEEP && f.ride != RIDE_TABLE; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; body.chestKnown = true; body.chest = f.chest; body.main = rig->main(); body.prop = f.prop; body.model = f.model; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; }
     haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd, body);
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
+    lensNear = 0; if (first && f.sight == SCOPE_RIFLE) { lens(); const float *b = f.bone[rig->main()].m; V3 at = V3{b[1] * 76 + b[2] * 137 + b[3], b[5] * 76 + b[6] * 137 + b[7], b[9] * 76 + b[10] * 137 + b[11]} * 0.001f, back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}), to = head - at; float d = length(to);
+        float close = clampf((0.36f - d) / 0.14f, 0, 1) * clampf((dot(to, back) / std::max(d, 0.01f) - 0.70f) / 0.2f, 0, 1); lensNear = close * close * (3 - 2 * close); lensAt = {fromAxes(cross(up, back), up, back), at}; }
     change = std::max(0.f, change - dt / 0.35f);                            /* short dip to black when switching views */
     if (!placed && t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); panel = levelPose(t.head, 1.6f, 0.12f); placed = true; }
+    /* Binoculars and camera sit on your eyes: their picture moves with your head. */
+    if (f.glasses && t.headValid) { Pose at = t.head * Pose{{}, {0, 0, -2.4f}}; glassFor = std::min(1.f, glassFor + dt / 0.25f); float k = clampf(dt * 14, 0, 1); Quat q = at.q; float d = q.x * theatre.q.x + q.y * theatre.q.y + q.z * theatre.q.z + q.w * theatre.q.w; if (d < 0) q = {-q.x, -q.y, -q.z, -q.w}; Quat m{theatre.q.x + (q.x - theatre.q.x) * k, theatre.q.y + (q.y - theatre.q.y) * k, theatre.q.z + (q.z - theatre.q.z) * k, theatre.q.w + (q.w - theatre.q.w) * k}; float l = 1 / std::sqrt(m.x * m.x + m.y * m.y + m.z * m.z + m.w * m.w); theatre.q = {m.x * l, m.y * l, m.z * l, m.w * l}; theatre.p = t.head.p + rotate(theatre.q, {0, 0, -2.4f}); }
+    else if (glassFor > 0) { glassFor = 0; placed = false; if (t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); placed = true; } }
     if (front && !menuShown && t.headValid) menuAt = levelPose(t.head, 1.15f, 0.1f);
     menuShown = front != nullptr;
     /* The status panel drifts back in front of you only when you have clearly looked away from it. */
@@ -37,8 +50,8 @@ void Viewer::begin(double now, const Tracked &tracked) {
     if (following) { V3 dir = normalize(lerp(flatten(panel.p - t.head.p), flatten(want.p - t.head.p), clampf(dt * 5, 0, 1))); float a = std::atan2(dir.x, dir.z); panel = {yawQuat(a + 3.14159265f), t.head.p + dir * 1.6f + V3{0, -0.12f, 0}}; }
     else { V3 dir = normalize(flatten(panel.p - t.head.p)); V3 p = t.head.p + dir * 1.6f + V3{0, -0.12f, 0}; panel.p = lerp(panel.p, p, clampf(dt * 8, 0, 1)); }
     if (textReady) { guide.update(f, t, rig->settings, optionsOpen, prompts && gameRunning && first, now); paint(); V3 look = rotate(t.head.q, {0, 0, -1}); int m = rig->main();
-        for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
-        promptAlpha += ((guide.prompt.text.empty() || optionsOpen ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
+        for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } if (lensNear > 0.2f) want = 0; labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
+        promptAlpha += ((guide.prompt.text.empty() || optionsOpen || (lensNear > 0.2f && !(f.ask & ASK_CALL)) ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
     /* Leaning through a wall must not show the other side. It never stays black: after a moment you are back where Snake stands. */
     bool inside = first && (f.outside > 0.62f || (f.outside > 0.08f && world->headBlocked(f.body, head))); insideFor = inside ? insideFor + dt : 0; if (insideFor > 1.2f) { rig->comeBack(); insideFor = 0; }
     dark += ((insideFor > 0.1f ? 1.f : 0.f) - dark) * clampf(dt / 0.12f, 0, 1); }
@@ -55,7 +68,9 @@ void Viewer::drawTags(const EyeView &v, int h) {
 void Viewer::eye(const Pose &e, const Fov &fov) {
     glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     EyeView stage{toMat(inverse(e)), projection(fov, 0.03f, 150)}; bool first = firstPerson(); int m = rig->main();
-    if (first) { EyeView w{toMat(inverse(f.worldFromStage * e)), stage.proj}; world->draw(w, 1); }
+    if (first) { EyeView w{toMat(inverse(f.worldFromStage * e)), stage.proj}; world->draw(w, world->bright);
+        if (f.sight == SCOPE_RIFLE) {                                       /* the glass sits in the back of the rifle's own scope. At your eye it opens up. */
+            world->drawLens(w, toMat(lensAt), lensTex, haveHud && hud.on ? hud.tex : 0, 0.024f + 0.040f * lensNear, lensNear > 0.02f, f.ask & ASK_CALL); } }
     else if (gameRunning && f.flags & VR_LOADING && !front) {}               /* between areas: stay dark rather than flash the big screen */
     else { world->drawRoom(stage);
         if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = p.w * screen.shape; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
@@ -63,16 +78,21 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) { drawPad(stage, i); drawTags(stage, i); }      /* in first person your hands are part of the world */
     if (first && haveHud && hud.on) {
         bool menus = f.weaponsOpen || f.itemsOpen; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
-        const float W = 1.36f, H = W * 0.75f; auto part = [&](float x0, float y0, float x1, float y1) { Panel q = p; q.u0 = x0 / 320; q.u1 = x1 / 320; q.v0 = y0 / 240; q.v1 = y1 / 240; q.w = W * (q.u1 - q.u0); q.h = H * (q.v1 - q.v0); q.curve = 0; Pose at = panel * Pose{{}, {((q.u0 + q.u1) / 2 - 0.5f) * W, (0.5f - (q.v0 + q.v1) / 2) * H, 0}}; world->drawPanel(stage, toMat(at), q); };
+        float W = 1.36f, H = W * 0.75f; Pose panel = this->panel; const bool rifle = f.sight == SCOPE_RIFLE && !menus;
+        if (f.sight == SCOPE_LAUNCHER && !menus) {              /* the launcher's sight hangs far out where it points, true to scale: its marks lie on what you really see */
+            const float *b = f.bone[m].m, D = 30; V3 back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}); Pose at{fromAxes(cross(up, back), up, back), f.worldFromStage * t.head.p - back * D}; panel = inverse(f.worldFromStage) * at; W = D; H = D * 0.75f * 64 / 58; }
+        auto part = [&](float x0, float y0, float x1, float y1) { Panel q = p; q.u0 = x0 / 320; q.u1 = x1 / 320; q.v0 = y0 / 240; q.v1 = y1 / 240; q.w = W * (q.u1 - q.u0); q.h = H * (q.v1 - q.v0); q.curve = 0; Pose at = panel * Pose{{}, {((q.u0 + q.u1) / 2 - 0.5f) * W, (0.5f - (q.v0 + q.v1) / 2) * H, 0}}; world->drawPanel(stage, toMat(at), q); };
         bool wrist = rig->settings.wristRadar && t.handValid[o] && !menus;
-        if (wrist) {                                       /* the radar moves to your wrist, like a watch */
-            part(0, 0, RX - RW, RY + RH); part(RX + RW, 0, 320, RY + RH); part(RX - RW, 0, RX + RW, RY - RH); part(0, RY + RH, 320, 240);
-            if (f.flags & VR_RADAR_ON) { Panel r = p; r.curve = 0; r.onTop = false; bool map = f.flags & VR_RADAR_MAP; float hw = map ? 34 : RW, hh = map ? 34 : RH;
+        if (f.ride == RIDE_TABLE) { part(0, 0, 170, 60); part(0, 60, 320, 240); }      /* not the PlayStation buttons in the corner: your labels say it with yours */
+        else if (rifle) { if (lensNear < 0.2f) part(256, 194, 310, 234); if (f.hurt) part(30, 22, 170, 40); }      /* the rest is in the scope */
+        else if (wrist) {                                  /* the radar moves to your wrist, like a watch */
+            part(0, 0, RX - RW, RY + RH); part(RX + RW, 0, 320, RY + RH); part(RX - RW, 0, RX + RW, RY - RH); part(0, RY + RH, 320, 240); }
+        else part(0, 0, 320, 240);
+        if (wrist && f.ride != RIDE_TABLE && f.flags & VR_RADAR_ON) { Panel r = p; r.curve = 0; r.onTop = false; bool map = f.flags & VR_RADAR_MAP; float hw = map ? 34 : RW, hh = map ? 34 : RH;
                 r.u0 = (RX - hw) / 320; r.u1 = (RX + hw) / 320; r.v0 = (RY - hh) / 240; r.v1 = (RY + hh) / 240; r.w = 0.0011f * 2 * hw; r.h = 0.0011f * 2 * hh;
                 Pose at = watchPose(f, world->body, o, clampf(f.thick, 30, 75));
                 if (map) { Quat q = f.worldFromStage.q * at.q; V3 d = flatten(rotate(q, {0, 1, 0})) + flatten(rotate(q, {0, 0, -1})); r.dialX = RX; r.dialY = RY; r.dialR = 34; r.turn = headingOf(d); }   /* the map lines up with the real directions around you */
                 world->drawPanel(stage, toMat(at), r); } }
-        else part(0, 0, 320, 240); }
     uint32_t fade = gpu->fade.load(); if (first && fade) world->drawTint((int)(fade >> 24) - 1, (fade >> 16 & 255) / 255.f, (fade >> 8 & 255) / 255.f, (fade & 255) / 255.f, 1);
     if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.75f);
     float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); 

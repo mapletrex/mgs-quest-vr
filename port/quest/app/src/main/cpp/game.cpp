@@ -18,7 +18,7 @@
 Shared shared; static FILE *logFile; static std::mutex logLock;
 void vrLog(const char *f, ...) { char b[1000]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); __android_log_print(ANDROID_LOG_INFO, "snakevr", "%s", b); std::lock_guard<std::mutex> g(logLock); if (logFile) { fprintf(logFile, "%s\n", b); fflush(logFile); }
     for (const char *k : {"[odd]", "[spot]", "rescue:", "[caught]", "CAUGHT", "last time:", "unstick:"}) if (const char *at = strstr(b, k)) { std::lock_guard<std::mutex> r(shared.reportLock); if (shared.report.size() >= 22) shared.report.erase(shared.report.begin() + 6); shared.report.push_back(at); break; } }
-std::string Shared::reportText() { std::lock_guard<std::mutex> r(reportLock); std::string m = "Snake VR 0.8.3"; for (auto &l : report) m += "\n" + l; return m; }
+std::string Shared::reportText() { std::lock_guard<std::mutex> r(reportLock); std::string m = "Snake VR 0.9"; for (auto &l : report) m += "\n" + l; return m; }
 static uint64_t mono() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 double appNow() { return mono() / 1e9; }
 
@@ -35,15 +35,21 @@ extern "C" void host_sleep_us(unsigned us) { waitWhilePaused(); usleep(us); }
 /* --- sound: a ring buffer the headset's audio thread drains, resampled slightly to stay in step --- */
 static const unsigned RING = 1 << 15; static int16_t ring[RING][2]; static std::atomic<uint32_t> wr{0}, rd{0}; static std::atomic<unsigned> ratio{65536}; static std::atomic<uint32_t> cutAt{0};   /* cutAt: skip everything written before this point */ static float frac = 0, level = 0; static int16_t held[2];
 static std::atomic<bool> crawling{false};      /* slow motion: everything sounds as if from the next room */
-static float muffled = 0, far_[2][2];
+static std::atomic<float> stretched{0};        /* a guard has seen you: how much of the moment is left, 1..0; 0: nothing */
+static float muffled = 0, far_[2][2], beat = 0; static int since = 0;
+/* A heart: two dull knocks, faster as the time runs out. */
+static float heart(float left) {
+    beat += (1.25f + 1.35f * (1 - left)) / 44100; if (beat >= 1) { beat -= 1; } const float t = beat / (1.25f + 1.35f * (1 - left)); auto knock = [](float t) { return t < 0 || t > 0.3f ? 0.f : std::sin(6.2831853f * (52 * t + 2.6f * (1 - std::exp(-t * 26)))) * std::exp(-t * 17) * std::min(1.f, t * 400); }; return knock(t) + 0.62f * knock(t - 0.17f); }
 static aaudio_data_callback_result_t soundOut(AAudioStream *, void *, void *data, int32_t n) {
     int16_t *o = (int16_t *)data; uint32_t r = rd.load(std::memory_order_relaxed), w = wr.load(std::memory_order_acquire); float step = ratio / 65536.f; bool play = soundOn && !shared.paused;
     uint32_t cut = cutAt; if ((int32_t)(cut - r) > 0) r = cut;
     for (int i = 0; i < n; i++) {
         bool have = play && (int32_t)(w - r) > 2; level += ((have ? 1.f : 0.f) - level) * 0.01f;               /* fade instead of clicking */
         if (have) { const int16_t *a = ring[r % RING], *b = ring[(r + 1) % RING]; for (int c = 0; c < 2; c++) held[c] = (int16_t)(a[c] + (b[c] - a[c]) * frac); frac += step; while (frac >= 1) { frac -= 1; r++; } }
-        muffled += ((crawling ? 1.f : 0.f) - muffled) * 0.0004f; const float k = 0.14f;      /* two gentle filters, about 1 kHz, faded in over a twentieth of a second */
-        for (int c = 0; c < 2; c++) { float v = held[c] * level; far_[c][0] += (v - far_[c][0]) * k; far_[c][1] += (far_[c][0] - far_[c][1]) * k; o[i * 2 + c] = (int16_t)(v + (far_[c][1] * 0.9f - v) * muffled); } }
+        const float left = stretched; if (left > 0) { if (!since++) beat = 0.55f; } else since = 0; const bool dull = crawling || since > 15000;      /* the "!" itself comes through clean */
+        muffled += ((dull ? 1.f : 0.f) - muffled) * (dull && !crawling ? 0.00015f : 0.0004f); const float k = 0.14f;      /* two gentle filters, about 1 kHz, faded in over a twentieth of a second */
+        static float body = 0; body += ((left > 0 && play ? 1.f : 0.f) - body) * 0.0006f; const float extra = body > 0.001f ? heart(left) * 9500 * body : 0;
+        for (int c = 0; c < 2; c++) { float v = held[c] * level; far_[c][0] += (v - far_[c][0]) * k; far_[c][1] += (far_[c][0] - far_[c][1]) * k; o[i * 2 + c] = (int16_t)clampf(v + (far_[c][1] * 0.9f - v) * muffled + extra, -32767, 32767); } }
     rd.store(r, std::memory_order_release); return AAUDIO_CALLBACK_RESULT_CONTINUE; }
 static void openSound();
 static void soundLost(AAudioStream *s, void *, aaudio_result_t) { std::thread([s] { AAudioStream_close(s); openSound(); }).detach(); }
@@ -73,7 +79,7 @@ unsigned host_reply(unsigned op, void *r, unsigned n) { return shared.gpu.reply(
 void host_pad(unsigned port, HostPad *o) { memset(o, 0, sizeof *o); if (port) return; shared.rig.pad(*o); }
 void host_rumble(unsigned, unsigned lo, unsigned hi) { shared.rumble = std::max(lo * 1.0f, hi * 0.7f) / 65535.f; }
 void host_vr_input(VrInput *o) { shared.rig.input(*o); }
-void host_vr_scene(const VrScene *s) { static TickClock clock; double now = clock.tick(appNow()); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); crawling = s->flags & VR_SLOW; }
+void host_vr_scene(const VrScene *s) { static TickClock clock; double now = clock.tick(appNow()); bool fp = s->flags & VR_FIRST_PERSON; if (fp) shared.world.submit(*s, shared.gpu, now); shared.gpu.skipWorld = fp; shared.rig.scene(*s, now); crawling = s->flags & VR_SLOW; stretched = s->flags & VR_MOMENT ? s->moment : 0; }
 }
 
 static struct sigaction oldAction[NSIG]; static pthread_t gameId;
@@ -90,7 +96,7 @@ struct Start { EGLDisplay d; EGLContext c; EGLSurface s; std::vector<std::string
 static void *gameThread(void *p) {
     Start *st = (Start *)p; gameId = pthread_self(); pthread_setname_np(pthread_self(), "game"); static char alt[65536]; stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt; sigaltstack(&ss, nullptr);
     struct sigaction sa{}; sa.sa_sigaction = crashed; sa.sa_flags = SA_SIGINFO | SA_ONSTACK; for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, &oldAction[s]);
-    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.8.3 started");
+    mkdir(shared.home.c_str(), 0755); std::string lf = shared.home + "/log.txt"; rename(lf.c_str(), (shared.home + "/log-previous.txt").c_str()); logFile = fopen(lf.c_str(), "w"); vrLog("Snake VR 0.9 started");
     if (FILE *f = fopen((shared.home + "/log-previous.txt").c_str(), "r")) { char l[500]; std::string why; while (fgets(l, sizeof l, f)) if (!strncmp(l, "CRASH ", 6)) { why = l; for (int k = 0; k < 4 && fgets(l, sizeof l, f) && l[0] == ' '; k++) why += l; } fclose(f);
         if (!why.empty()) { vrLog("last time: %s", why.c_str()); shared.startTap = false; std::string place = "unknown"; size_t c = why.find(", code "); if (c != std::string::npos) { size_t a = why.find(' ', c + 7), e = why.find(", from", c); if (a != std::string::npos && e != std::string::npos && e > a + 1) place = why.substr(a + 1, e - a - 1); }
             std::string m = "The game crashed last time. Sorry.\n\nIf it happens again, this is the word\nthat helps to fix it:\n\n" + place.substr(0, 50) + "\n\nPress A to play."; shared.say(Stage::NoDiscs, m); while (!shared.startTap) usleep(100000); } }
@@ -106,6 +112,10 @@ static void *gameThread(void *p) {
     std::vector<unsigned char>().swap(shared.image); vrLog("game part at %08x", image_base());
     std::string saves = shared.home + "/saves"; mkdir(saves.c_str(), 0755); if (chdir(saves.c_str())) vrLog("cannot use %s", saves.c_str());
     openSound(); shared.world.initShared(); shared.gpu.init(); shared.say(Stage::Running, "");
-    char *s = image_scratch(); const std::string arg[3] = {discs.cue[0], discs.cue[1], "title"}; uint32_t at[3]; for (int i = 0; i < 3; i++) { strcpy(s, arg[i].c_str()); at[i] = LOW(s); s += arg[i].size() + 1; }
+    const char *first = "title";
+#ifdef HOST_APP                                                         /* tests on a desk: start in the middle of the story (see POKE in host/runner.c) */
+    if (getenv("STAGE")) first = getenv("STAGE"); if (getenv("POKE") && image_symbol("vr_poke")) { struct Put { uint32_t at, size, value; } *t = GP(Put, image_symbol("vr_poke")); int k = 0; uint32_t link = image_symbol("linkvarbuf"); char *l = strdup(getenv("POKE")), *q = strtok(l, ","); for (; q && k < 63; q = strtok(nullptr, ","), k++) { char *e; uint32_t off = strtoul(q + 1, &e, 16); t[k].at = link + ((*q | 32) == 'v' ? (uint32_t)atoi(getenv("VARS")) : 0) + off; t[k].size = *q < 'a' ? 1 : 2; t[k].value = strtoul(e + 1, nullptr, 16); } }
+#endif
+    char *s = image_scratch(); const std::string arg[3] = {discs.cue[0], discs.cue[1], first}; uint32_t at[3]; for (int i = 0; i < 3; i++) { strcpy(s, arg[i].c_str()); at[i] = LOW(s); s += arg[i].size() + 1; }
     int r = (int)image_call(image_symbol("quest_main"), at[0], at[1], at[2], 0); host_exit(r); return nullptr; }
 void startGame(EGLDisplay d, EGLContext c, EGLSurface s, std::vector<std::string> folders) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 2 << 20); pthread_create(&t, &a, gameThread, new Start{d, c, s, std::move(folders)}); }

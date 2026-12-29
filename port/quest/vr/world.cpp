@@ -7,18 +7,18 @@
 static const float MM = 0.001f;
 static const char *VS = R"(
 layout(location=0) in ivec4 a_pos; layout(location=1) in vec2 a_uv; layout(location=2) in uvec4 a_color; layout(location=3) in uint a_layer;
-uniform mat4 u_viewProj; uniform vec3 u_eye; uniform sampler2D u_parts; uniform float u_away; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags;
+uniform mat4 u_viewProj; uniform vec3 u_eye; uniform sampler2D u_parts; uniform float u_away; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags; flat out float v_keep;
 void main() { int i = a_pos.w & 65535; ivec2 at = ivec2((i % 256) * 4, i / 256); vec4 r0 = texelFetch(u_parts, at, 0), r1 = texelFetch(u_parts, at + ivec2(1, 0), 0), r2 = texelFetch(u_parts, at + ivec2(2, 0), 0), x = texelFetch(u_parts, at + ivec2(3, 0), 0);
     vec4 p = vec4(vec3(a_pos.xyz), 1.0); vec3 w = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) * 0.001;
     gl_Position = x.y + x.z * u_away > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : u_viewProj * vec4(w, 1.0); gl_Position.z -= clamp(x.x, -2000.0, 2000.0) * 4e-6; v_far = w - u_eye;
-    v_uv = a_uv + 0.5; v_color = vec3(a_color.rgb) / 128.0; v_flags = a_color.a; v_layer = a_layer; })";
+    v_uv = a_uv + 0.5; v_color = vec3(a_color.rgb) / 128.0; v_flags = a_color.a; v_layer = a_layer; v_keep = x.w; })";
 static const char *VS_FX = R"(
 layout(location=0) in vec3 a_pos; layout(location=1) in vec2 a_uv; layout(location=2) in vec4 a_color; layout(location=3) in uint a_layer;
-uniform mat4 u_viewProj; uniform vec3 u_eye; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags;
-void main() { gl_Position = u_viewProj * vec4(a_pos, 1.0); v_far = a_pos - u_eye; gl_Position.z -= 0.0006; v_uv = a_uv + 0.5; v_color = a_color.rgb * 255.0 / 128.0; v_flags = uint(a_color.a * 255.0 + 0.5); v_layer = a_layer; })";
+uniform mat4 u_viewProj; uniform vec3 u_eye; out vec2 v_uv; out vec3 v_color; out vec3 v_far; flat out uint v_layer; flat out uint v_flags; flat out float v_keep;
+void main() { v_keep = -1.0; gl_Position = u_viewProj * vec4(a_pos, 1.0); v_far = a_pos - u_eye; gl_Position.z -= 0.0006; v_uv = a_uv + 0.5; v_color = a_color.rgb * 255.0 / 128.0; v_flags = uint(a_color.a * 255.0 + 0.5); v_layer = a_layer; })";
 /* flags: 1 textured, 2 see-through, 4.. blend rule. Output is premultiplied so one blend state covers three of the PS1's four rules. */
 static const char *FS = R"(
-in vec2 v_uv; in vec3 v_color; in vec3 v_far; flat in uint v_layer; flat in uint v_flags; layout(location=0) out vec4 o; uniform sampler2DArray u_pages; uniform vec2 u_fog; uniform float u_bright; uniform float u_time; uniform int u_smooth;
+in vec2 v_uv; in vec3 v_color; in vec3 v_far; flat in uint v_layer; flat in uint v_flags; flat in float v_keep; layout(location=0) out vec4 o; uniform float u_drain; uniform sampler2DArray u_pages; uniform vec2 u_fog; uniform float u_bright; uniform float u_time; uniform int u_smooth;
 void main() { vec3 c = v_color * 0.5; float a = 1.0; bool blend = (v_flags & 2u) != 0u;
     if ((v_flags & 16u) != 0u) {      /* stealth camouflage: the PS1 copied the TV picture; here it is a faint shimmer, brighter at the edges */
         vec3 n = normalize(cross(dFdx(v_far), dFdy(v_far))); float rim = 1.0 - abs(dot(n, normalize(v_far))), wave = 0.5 + 0.5 * sin(v_far.y * 60.0 + u_time * 5.0); float k = 0.05 + 0.30 * rim * rim + 0.05 * wave; o = vec4(vec3(0.42, 0.62, 0.66) * k, k * 0.6); return; }
@@ -29,6 +29,7 @@ void main() { vec3 c = v_color * 0.5; float a = 1.0; bool blend = (v_flags & 2u)
             else t = texelFetch(u_pages, ivec3(ivec2(v_uv) & 255, int(v_layer)), 0);
             if (t.a < 0.5) discard; c = t.rgb / t.a * v_color; } }
     c = min(c, vec3(1.0)) * u_bright * (1.0 - clamp((length(v_far) - u_fog.x) * u_fog.y, 0.0, 1.0)); uint m = (v_flags >> 2) & 3u;
+    if (u_drain > 0.0) { float g = dot(c, vec3(0.30, 0.59, 0.11)), keep = v_keep < 0.0 ? smoothstep(1.3, 2.0, c.r / (c.b + 0.03)) : v_keep; c = mix(c, g * vec3(0.60, 0.78, 0.92), u_drain * (1.0 - keep)); if (v_keep > 0.9) c *= 1.0 + 0.35 * u_drain; }      /* the moment somebody sees you: the colour runs out of everything but him */
     if (blend) { if (m == 0u) { c *= 0.5; a = 0.5; } else if (m == 3u) { c *= 0.25; a = 0.0; } else a = 0.0; }
     o = vec4(c, a); })";
 static const char *VS_PAD = R"(layout(location=0) in vec3 a_pos; layout(location=1) in vec3 a_normal; layout(location=2) in vec4 a_color; uniform mat4 u_viewProj, u_model; uniform float u_side, u_pull; out vec3 v_c;
@@ -63,6 +64,10 @@ static const char *VS_TINT = R"(void main() { gl_Position = vec4(gl_VertexID == 
 static const char *FS_TINT = R"(uniform vec4 u_c; layout(location=0) out vec4 o; void main() { o = u_c; })";
 static const char *VS_VIGNETTE = R"(uniform vec4 u_lens; out vec2 v_t; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); v_t = p * u_lens.xy + u_lens.zw; gl_Position = vec4(p, 0.0, 1.0); })";
 static const char *FS_VIGNETTE = R"(in vec2 v_t; uniform float u_a; layout(location=0) out vec4 o; void main() { o = vec4(0.0, 0.0, 0.0, smoothstep(0.65, 1.15, length(v_t)) * u_a); })";
+/* Somebody has seen you, over there: an arc with a tip, at the edge of what you see. */
+static const char *FS_CUE = R"(in vec2 v_t; uniform vec4 u_to; layout(location=0) out vec4 o; void main() { float r = length(v_t); vec2 q = vec2(dot(v_t, u_to.xy), abs(dot(v_t, vec2(-u_to.y, u_to.x)))); if (q.x <= 0.0 || r > 0.9) discard; float a = atan(q.y, q.x);
+    float R = 0.60 + 0.015 * u_to.w, arc = smoothstep(0.010, 0.006, abs(r - R)) * smoothstep(0.46, 0.30, a) * smoothstep(0.050, 0.062, a), x = q.x - R - 0.012, tip = smoothstep(0.004, 0.0, max(q.y - (0.034 - x) * 0.80, -x));
+    float core = max(arc, tip), glow = (exp(-abs(r - R) * 26.0) * smoothstep(0.52, 0.1, a)) * (0.16 + 0.22 * u_to.w), k = max(core, glow) * u_to.z; o = vec4(mix(vec3(1.0, 0.08, 0.04), vec3(1.0, 0.45, 0.34), core * u_to.w) * k, k * 0.95); })";
 static const char *VS_ROOM = R"(uniform mat4 u_viewProj; out vec2 v_p; void main() { vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; v_p = q * 12.0; gl_Position = u_viewProj * vec4(q.x * 12.0, 0.0, q.y * 12.0, 1.0); })";
 static const char *FS_ROOM = R"(in vec2 v_p; layout(location=0) out vec4 o; void main() { vec2 g = abs(fract(v_p) - 0.5) / fwidth(v_p); float l = 1.0 - min(min(0.5 / fwidth(v_p.x) - g.x, 0.5 / fwidth(v_p.y) - g.y), 1.0), d = length(v_p); o = vec4(mix(vec3(0.008, 0.012, 0.012), vec3(0.03, 0.10, 0.08), clamp(l, 0.0, 1.0)) * clamp(1.0 - d / 11.0, 0.0, 1.0), 1.0); })";
 
@@ -78,7 +83,7 @@ void World::initShared() {
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4); glGetError(); page.resize(PAGE * PAGE); }
 void World::initRender() {
-    prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); vignetteProg = makeProgram(VS_VIGNETTE, FS_VIGNETTE); roomProg = makeProgram(VS_ROOM, FS_ROOM);
+    prog = makeProgram(VS, FS); fxProg = makeProgram(VS_FX, FS); panelProg = makeProgram(VS_PANEL, FS_PANEL); tintProg = makeProgram(VS_TINT, FS_TINT); vignetteProg = makeProgram(VS_VIGNETTE, FS_VIGNETTE); cueProg = makeProgram(VS_VIGNETTE, FS_CUE); roomProg = makeProgram(VS_ROOM, FS_ROOM);
     beamProg = makeProgram(VS_BEAM, FS_BEAM); padProg = makeProgram(VS_PAD, "in vec3 v_c; layout(location=0) out vec4 o; void main() { o = vec4(v_c, 1.0); }");
     partTex = makeTexture(1024, 16, GL_RGBA32F, GL_NEAREST); matrices.assign(1024 * 16 * 4, 0);
     glGenVertexArrays(1, &vao); glBindVertexArray(vao); glGenBuffers(1, &vbo); glGenBuffers(1, &ibo); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
@@ -134,14 +139,18 @@ void World::submit(const VrScene &s, Gpu2D &g, double now) {
     for (unsigned i = 0; i < s.n_parts; i++) { f->index[(uint64_t)ps[i].object << 32 | ps[i].piece] = i; if (ps[i].flags & PART_PLAYER) { if (f->player0 < 0) f->player0 = i; f->playerN = i - f->player0 + 1; } }
     const bool lit = s.flags & VR_FIRST_PERSON && s.gun == VR_SEAT_SOCOM; if (lit) { f->balls.reserve(s.n_quads); f->faces.reserve(s.n_quads * 4); }
     f->verts.reserve(s.n_quads * 4); f->opaque.reserve(s.n_quads * 6);
-    for (unsigned i = 0; i < s.n_quads; i++) { const VrQuad &k = q[i]; bool blend = k.code & 2; const VrPart &part = ps[k.v[0].part];
+    const int rows = f->player0 >= 0 && s.n_parts + 2 * HAND_ROWS <= 4096 ? (int)s.n_parts : -1; if (rows >= 0) for (int h = 0; h < 2; h++) for (int i = 0; i < HAND_ROWS; i++) { VrPart p{}; p.object = 1; p.piece = h * HAND_ROWS + i; p.flags = PART_PLAYER | PART_FINGERS; f->parts.push_back(p); }      /* the moving rows of both hands */
+    bool fingers[2] = {false, false}; if (rows >= 0) for (unsigned i = 0; i < s.n_quads; i++) if (ps[q[i].owner < s.n_parts ? q[i].owner : 0].flags & PART_PLAYER) for (int h = 0; h < 2; h++) if ((int)ps[q[i].owner < s.n_parts ? q[i].owner : 0].piece == s.arm[h].hand) for (auto &v : q[i].v) if (v.y < -108 && (int)ps[v.part].piece == s.arm[h].hand) fingers[h] = true;      /* some bodies have solid fists: those stay as they are */
+    for (unsigned i = 0; i < s.n_quads; i++) { const VrQuad &k = q[i]; bool blend = k.code & 2; const VrPart &part = ps[k.v[0].part]; int hand = -1; bool thumb = false;
         const VrPart &own = ps[k.owner < s.n_parts ? k.owner : 0]; if (own.flags & PART_PLAYER) {                                   /* you wear this body: everything but the head, which your eyes are in */
             int id = (int)own.piece; if (s.arm[1].hand < 0 || id == s.head_piece || id == s.neck) continue;
-            bool arm = false; for (auto &a : s.arm) if (id == a.upper || id == a.fore || id == a.hand) arm = true; if (!arm && !showBody) continue; }
+            bool arm = false; for (auto &a : s.arm) if (id == a.upper || id == a.fore || id == a.hand) arm = true; if (!arm && !showBody) continue;
+            if (rows >= 0) for (int h = 0; h < 2; h++) if (id == s.arm[h].hand && fingers[h]) { hand = h; for (auto &v : k.v) if (h ? v.x > 40 : v.x < -31) thumb = true; } }
         if (part.flags & PART_OTHER_HELD) continue; if (part.flags & PART_RIGHT_HAND) f->gun = true;
         bool camo = k.code & 4 && (k.tpage >> 7 & 3) == 2 && (k.tpage & 15) < 10 && !(k.tpage & 16); if (camo) blend = true;      /* textured with the TV picture itself */
         int layer = k.code & 4 && !camo ? layerFor(k.tpage, k.clut, blend, g) : 0; uint32_t at = (uint32_t)f->verts.size(); uint8_t fl = (k.code & 4 ? 1 : 0) | (blend ? 2 : 0) | (k.tpage >> 5 & 3) << 2 | (camo ? 16 : 0);
-        for (auto &v : k.v) f->verts.push_back({v.x, v.y, v.z, v.part, v.u, v.v, v.r, v.g, v.b, fl, (uint16_t)layer});
+        for (auto &v : k.v) { uint16_t on = v.part; if (hand >= 0 && (int)ps[v.part].piece == s.arm[hand].hand && ps[v.part].flags & PART_PLAYER) if (int row = handRow(v.x, v.y, v.z, thumb, hand)) on = (uint16_t)(rows + hand * HAND_ROWS + row - 1);
+            f->verts.push_back({v.x, v.y, v.z, on, v.u, v.v, v.r, v.g, v.b, fl, (uint16_t)layer}); }
         auto &list = blend ? f->blended : k.flags & PART_BOTH_FACES ? f->opaqueTwoSided : f->opaque;
         for (uint32_t c : {0u, 1u, 2u, 1u, 3u, 2u}) list.push_back(at + c);
         if (lit && !(part.flags & (PART_PLAYER | PART_RIGHT_HAND | PART_PROP)) && (!blend || camo)) {      /* everything a beam can land on, people and their camouflage too */
@@ -161,11 +170,19 @@ static void glide(VrEffect &e, const VrEffect &b, float t) {
     if (far_ > 600) { if (e.half_width <= 0 || far_ > 6000) return; V3 along = normalize(V3{e.p[1][0] - e.p[0][0], e.p[1][1] - e.p[0][1], e.p[1][2] - e.p[0][2]}); for (int k = 0; k < 2; k++) if (std::fabs(dot(d[k], along)) < length(d[k]) * 0.97f) return; }      /* a shot flies along its own line */
     for (int k = 0; k < 4; k++) { if (k < n) for (int c = 0; c < 3; c++) e.p[k][c] = b.p[k][c] + (e.p[k][c] - b.p[k][c]) * t; for (int c = 0; c < 3; c++) e.rgb[k][c] = (uint8_t)(b.rgb[k][c] + (e.rgb[k][c] - b.rgb[k][c]) * t + 0.5f); }
     for (int k = 0; k < 2; k++) { e.size[k] = b.size[k] + (e.size[k] - b.size[k]) * t; e.offset[k] = b.offset[k] + (e.offset[k] - b.offset[k]) * t; } }
+/* One rigid piece between two ticks. Jumps (doors, teleports) are not blended: false. */
+static bool between(const float *b, const float *a, float t, float *m) {
+    float d = 0, w = 0; for (int k = 3; k < 12; k += 4) d += (a[k] - b[k]) * (a[k] - b[k]); for (int k = 0; k < 3; k++) w += a[k] * b[k] + a[4 + k] * b[4 + k] + a[8 + k] * b[8 + k];
+    if (d >= 700 * 700 || w <= 1) return false; for (int k = 0; k < 12; k++) m[k] = b[k] + (a[k] - b[k]) * t; return true; }
+/* The world took its next step before the last one was fully shown (a shot in stretched time): go on from what is before your eyes, not from where it was heading. */
+void World::settle(Frame &f, const Frame &was, float t) {
+    for (auto &p : f.parts) { auto it = was.index.find((uint64_t)p.object << 32 | p.piece); float m[12]; if (it != was.index.end() && between(was.parts[it->second].m, p.m, t, m)) memcpy(p.m, m, sizeof m); }
+    for (auto &e : f.effects) if (!e.on_hand) { auto it = was.effectIndex.find(e.object); if (it != was.effectIndex.end()) glide(e, was.effects[it->second], t); } }
 bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDrive &drive) {
     { std::lock_guard<std::mutex> l(lock); if (fence) { glWaitSync(fence, 0, GL_TIMEOUT_IGNORED); }
       if (pending) { if (current) { double d = pending->time - current->time; if (d > 0.012 && d < 0.1) tickStep += (d - tickStep) * 0.1; } const double step = std::max(1, pending->head.ahead) * tickStep;
         /* Every tick a step: blend from the last one over about the time it took. In slow motion one step has to last until the next, and the ticks between only shorten what is left of it. */
-        if (pending->still && current) { pending->done = blendAt(pending->time); pending->span = step; } else { pending->done = 0; pending->span = pending->head.ahead > 1 ? step : current ? clampf(float(pending->time - current->time), 0.012f, 0.1f) : 0.0333; previous = current; }
+        if (pending->still && current) { pending->done = blendAt(pending->time); pending->span = step; } else { if (previous && current->head.ahead > 1) { float t = blendAt(pending->time); if (t < 0.97f) settle(*current, *previous, t); } pending->done = 0; pending->span = pending->head.ahead > 1 ? step : current ? clampf(float(pending->time - current->time), 0.012f, 0.1f) : 0.0333; previous = current; }
         current = pending; pending = nullptr; if (previous && (previous->head.flags & VR_FIRST_PERSON) != (current->head.flags & VR_FIRST_PERSON)) previous = nullptr; } }
     if (!current) return false;
     Frame &c = *current; float dt = clampf(float(now - lastBegin), 0, 0.1f); lastBegin = now; clockTime = (float)std::fmod(now, 1000.0);
@@ -178,13 +195,15 @@ bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDriv
     for (int i = 0; i < n; i++) { const VrPart &p = c.parts[i]; float *o = &matrices[(i / 256 * 1024 + i % 256 * 4) * 4]; const float *a = p.m; float m[12];
         if (held && p.flags & PART_RIGHT_HAND) a = held;         /* what you hold follows your hand at full headset speed */
         else if (previous && t < 1) { auto it = previous->index.find((uint64_t)p.object << 32 | p.piece);
-            if (it != previous->index.end()) { const float *b = previous->parts[it->second].m; float d = 0, w = 0; for (int k = 3; k < 12; k += 4) d += (a[k] - b[k]) * (a[k] - b[k]); for (int k = 0; k < 3; k++) w += a[k] * b[k] + a[4 + k] * b[4 + k] + a[8 + k] * b[8 + k];
-                if (d < 700 * 700 && w > 1) { for (int k = 0; k < 12; k++) m[k] = b[k] + (a[k] - b[k]) * t; a = m; } } }
-        memcpy(o, a, 48); o[12] = (float)p.raise; o[13] = 0; o[14] = p.flags & (PART_PLAYER | PART_RIGHT_HAND | PART_OTHER_HELD | PART_PROP) ? 1 : 0; o[15] = 0; }
+            if (it != previous->index.end() && between(previous->parts[it->second].m, a, t, m)) a = m; }
+        memcpy(o, a, 48); o[12] = (float)p.raise; o[13] = 0; o[14] = p.flags & (PART_PLAYER | PART_RIGHT_HAND | PART_OTHER_HELD | PART_PROP) ? 1 : 0; o[15] = o[14] * 0.6f;
+        for (int k = 0; k < c.head.spotters && c.head.flags & VR_MOMENT; k++) if (p.object == c.head.spotter[k].body || p.object == c.head.spotter[k].gun) o[15] = c.head.spotter[k].down ? 0.5f : 1; }
     if (drive.on && c.player0 >= 0 && c.playerN <= 40 && c.player0 + c.playerN <= n) {       /* the body follows you, not the game's animation */
         static float body12[40][12]; auto row = [&](int i) { i += c.player0; return &matrices[(i / 256 * 1024 + i % 256 * 4) * 4]; };
         for (int i = 0; i < c.playerN; i++) memcpy(body12[i], row(i), 48);
         body.solve(c.head, body12, c.playerN, drive, dt); for (int i = 0; i < c.playerN; i++) memcpy(row(i), body12[i], 48); }
+    for (int i = 0; i < n; i++) if (c.parts[i].flags & PART_FINGERS) { auto row = [&](int k) { return &matrices[(k / 256 * 1024 + k % 256 * 4) * 4]; }; float *o = row(i); const int h = c.parts[i].piece / HAND_ROWS, hand = c.head.arm[h].hand; o[13] = 0; o[14] = 1; o[15] = 0.6f; if (hand < 0 || c.player0 < 0 || hand >= c.playerN) { o[13] = 1; continue; }
+        static float bend[2][HAND_ROWS][12]; if (c.parts[i].piece % HAND_ROWS == 0) bendHand(h, drive.curl[h], drive.thumb[h], drive.on ? drive.asDrawn[h] : 1, bend[h]); const float *a = row(c.player0 + hand), *b = bend[h][c.parts[i].piece % HAND_ROWS]; for (int r = 0; r < 3; r++) for (int q = 0; q < 4; q++) o[r * 4 + q] = a[r * 4] * b[q] + a[r * 4 + 1] * b[4 + q] + a[r * 4 + 2] * b[8 + q] + (q == 3 ? a[r * 4 + 3] : 0); o[12] = row(c.player0 + hand)[12]; }
     /* Things the app places: in the hand, on the rail of a magazine well, or fixed to a piece of the body. */
     for (int i = 0; i < n; i++) if (c.parts[i].flags & PART_PROP) { auto row = [&](int k) { return &matrices[(k / 256 * 1024 + k % 256 * 4) * 4]; }; float *o = row(i); unsigned k = c.parts[i].piece; o[13] = 1; if (!drive.on || !drive.prop || k >= PROPS || !drive.prop[k].show || drive.model[k] != c.head.prop_model[k]) continue;
         const Prop &p = drive.prop[k]; if (p.on == ON_WORLD) { memcpy(o, p.at.m, 48); o[13] = 0; continue; }
@@ -216,7 +235,7 @@ bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDriv
 void World::draw(const EyeView &v, float bright, bool away) {
     M4 vp = v.proj * v.view; const float *m = v.view.m; V3 eye{-(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]), -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]), -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14])};
     float fogRange = current ? current->head.fog_range : 0, fogStart = fogRange > 0 ? current->head.fog_start : 1e6f; glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE); glFrontFace(GL_CW); glCullFace(GL_BACK); glDisable(GL_BLEND);
-    auto use = [&](GLuint p) { glUseProgram(p); glUniformMatrix4fv(uloc(p, "u_viewProj"), 1, GL_FALSE, vp.m); glUniform1i(uloc(p, "u_pages"), 0); glUniform1f(uloc(p, "u_bright"), bright); glUniform3f(uloc(p, "u_eye"), eye.x, eye.y, eye.z); glUniform2f(uloc(p, "u_fog"), fogStart, fogRange > 0 ? 1 / fogRange : 0); glUniform1f(uloc(p, "u_time"), clockTime); glUniform1i(uloc(p, "u_smooth"), smooth ? 1 : 0); };
+    auto use = [&](GLuint p) { glUseProgram(p); glUniformMatrix4fv(uloc(p, "u_viewProj"), 1, GL_FALSE, vp.m); glUniform1i(uloc(p, "u_pages"), 0); glUniform1f(uloc(p, "u_bright"), bright); glUniform3f(uloc(p, "u_eye"), eye.x, eye.y, eye.z); glUniform2f(uloc(p, "u_fog"), fogStart, fogRange > 0 ? 1 / fogRange : 0); glUniform1f(uloc(p, "u_time"), clockTime); glUniform1i(uloc(p, "u_smooth"), smooth ? 1 : 0); glUniform1f(uloc(p, "u_drain"), drain); };
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_ARRAY, array); use(prog); glUniform1f(uloc(prog, "u_away"), away ? 1 : 0); glUniform1i(uloc(prog, "u_parts"), 1); glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, partTex); glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(vao); glEnable(GL_CULL_FACE); if (nOpaque) glDrawElements(GL_TRIANGLES, nOpaque, GL_UNSIGNED_INT, nullptr);
     glDisable(GL_CULL_FACE); if (nTwoSided) glDrawElements(GL_TRIANGLES, nTwoSided, GL_UNSIGNED_INT, (void *)(size_t)(nOpaque * 4));
@@ -244,6 +263,9 @@ void World::drawTint(int mode, float r, float g, float b, float a) {   /* the PS
     glUniform4f(uloc(tintProg, "u_c"), r * k, g * k, b * k, mode == 0 || mode == 4 ? a : 0); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glBlendEquation(GL_FUNC_ADD); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
 void World::drawVignette(const EyeView &v, float amount) {
     glUseProgram(vignetteProg); const float *p = v.proj.m; glUniform4f(uloc(vignetteProg, "u_lens"), 1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]); glUniform1f(uloc(vignetteProg, "u_a"), amount);
+    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
+void World::drawCue(const EyeView &v, float x, float y, float alpha, float beat) {
+    const float l = std::sqrt(x * x + y * y); if (l < 1e-4f || alpha < 0.01f) return; glUseProgram(cueProg); const float *p = v.proj.m; glUniform4f(uloc(cueProg, "u_lens"), 1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]); glUniform4f(uloc(cueProg, "u_to"), x / l, y / l, alpha, beat);
     glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); glDisable(GL_BLEND); glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); }
 void World::drawRoom(const EyeView &v) { M4 vp = v.proj * v.view; glUseProgram(roomProg); glUniformMatrix4fv(uloc(roomProg, "u_viewProj"), 1, GL_FALSE, vp.m); glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); glBindVertexArray(0); }
 /* How far a beam gets before it lands on something you can see. */

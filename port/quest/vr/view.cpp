@@ -33,14 +33,21 @@ void Viewer::lens() {
     V3 d{std::sin(f.sightYaw) * std::cos(f.sightPitch), std::sin(f.sightPitch), std::cos(f.sightYaw) * std::cos(f.sightPitch)}, z = d * -1, up = normalize(V3{b[2], b[6], b[10]}), x = normalize(cross(up, z)), y = cross(z, x); float half = std::atan(108.f / std::max(f.sightZoom, 200.f));
     glBindFramebuffer(GL_FRAMEBUFFER, lensFbo); glViewport(0, 0, N, N); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     world->draw({toMat(inverse(Pose{fromAxes(x, y, z), at})), projection({-half, half, half, -half}, 0.05f, 150)}, world->bright, true); const GLenum gone = GL_DEPTH_ATTACHMENT; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &gone); }
+/* A guard has just seen you: the colours drain from all but him, the edges close in as his time runs out, and an arc shows where he is while you are not looking. */
+void Viewer::moment(float dt) {
+    const bool on = f.stretched && f.moment > 0; drained += ((on ? 0.92f : 0.f) - drained) * clampf(dt / (on ? 0.05f : 0.22f), 0, 1); if (drained < 0.004f && !on) drained = 0; world->drain = drained;
+    pulse = std::max(0.f, pulse - dt * 2.6f); if (on && pulse <= 0) pulse = 1; const Quat back = inverse(Pose{f.worldFromStage.q * t.head.q, {}}).q; const V3 eye = f.worldFromStage * t.head.p;
+    for (int i = 0; i < 4; i++) { float want = 0; if (on && i < f.spotters && !f.spotter[i].down) { const float *a = f.spotter[i].at; V3 d = rotate(back, V3{a[0] * 0.001f, a[1] * 0.001f, a[2] * 0.001f} - eye); float side = std::atan2(d.x, -d.z), up = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), s = std::fabs(side);
+            cue[i].x = side; cue[i].y = up * clampf((2.0f - s) / 0.8f, 0, 1); want = clampf((std::max(s, std::fabs(up)) - 0.42f) / 0.16f, 0, 1); }
+        cue[i].a += (want - cue[i].a) * clampf(dt / 0.06f, 0, 1); } }
 void Viewer::begin(double now, const Tracked &tracked) {
     float dt = last > 0 ? clampf(float(now - last), 0, 0.1f) : 0; last = now; t = tracked; f = rig->frame(now); haveScreen = gpu->latestScreen(screen); haveHud = gpu->latestHud(hud); world->smooth = rig->settings.smoothTextures;
-    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson && f.ride != RIDE_ROPE && f.ride != RIDE_JEEP && f.ride != RIDE_TABLE; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; body.chestKnown = true; body.chest = f.chest; body.main = rig->main(); body.prop = f.prop; body.model = f.model; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; }
+    V3 head = f.worldFromStage * t.head.p, fwd = rotate(f.worldFromStage.q * t.head.q, {0, 0, -1}); BodyDrive body; body.on = f.firstPerson && f.ride != RIDE_ROPE && f.ride != RIDE_JEEP && f.ride != RIDE_TABLE; body.showBody = world->showBody; body.head = head; body.headYaw = f.headYaw; body.travel = f.travel; body.chestKnown = true; body.chest = f.chest; body.main = rig->main(); body.prop = f.prop; body.model = f.model; for (int i = 0; i < 2; i++) { body.valid[i] = f.boneValid[i]; body.bone[i] = f.bone[i]; body.curl[i] = f.curl[i]; body.thumb[i] = f.thumb[i]; body.asDrawn[i] = f.asDrawn[i]; }
     world->laser = f.laser; haveWorld = world->begin(now, f.heldValid ? f.held : nullptr, head, fwd, body);
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
     lensNear = 0; if (first && f.sight == SCOPE_RIFLE) { lens(); const float *b = f.bone[rig->main()].m; V3 at = V3{b[1] * 76 + b[2] * 137 + b[3], b[5] * 76 + b[6] * 137 + b[7], b[9] * 76 + b[10] * 137 + b[11]} * 0.001f, back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}), to = head - at; float d = length(to);
         float close = clampf((0.36f - d) / 0.14f, 0, 1) * clampf((dot(to, back) / std::max(d, 0.01f) - 0.70f) / 0.2f, 0, 1); lensNear = close * close * (3 - 2 * close); lensAt = {fromAxes(cross(up, back), up, back), at}; }
-    slowness += ((f.slow ? 1.f : 0.f) - slowness) * clampf(dt / 0.09f, 0, 1);
+    slowness += ((f.slow ? 1.f : 0.f) - slowness) * clampf(dt / 0.09f, 0, 1); moment(dt);
     change = std::max(0.f, change - dt / 0.35f);                            /* short dip to black when switching views */
     if (!placed && t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); panel = levelPose(t.head, 1.6f, 0.12f); placed = true; }
     /* Binoculars and camera sit on your eyes: their picture moves with your head. */
@@ -55,7 +62,7 @@ void Viewer::begin(double now, const Tracked &tracked) {
     if (following) { V3 dir = normalize(lerp(flatten(panel.p - t.head.p), flatten(want.p - t.head.p), clampf(dt * 5, 0, 1))); float a = std::atan2(dir.x, dir.z); panel = {yawQuat(a + 3.14159265f), t.head.p + dir * 1.6f + V3{0, -0.12f, 0}}; }
     else { V3 dir = normalize(flatten(panel.p - t.head.p)); V3 p = t.head.p + dir * 1.6f + V3{0, -0.12f, 0}; panel.p = lerp(panel.p, p, clampf(dt * 8, 0, 1)); }
     if (textReady) { guide.update(f, t, rig->settings, optionsOpen, prompts && gameRunning && first, now); paint(); V3 look = rotate(t.head.q, {0, 0, -1}); int m = rig->main();
-        for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } if (lensNear > 0.2f) want = 0; labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
+        for (int h = 0; h < 2; h++) { float want = 0; if (labels && t.handValid[h] && !guide.hand[h].empty() && gameRunning && !front) { float c = dot(look, normalize(t.grip[h].p - t.head.p)); want = labels == 2 ? 1 : c > 0.90f ? 1 : 0; if (first && h == m && f.flags & VR_AIMING) want = 0; if (guide.hand[h][0].hot && labels) want = 1; } if (lensNear > 0.2f || f.stretched) want = 0; labelAlpha[h] += (want - labelAlpha[h]) * clampf(dt / 0.12f, 0, 1); }
         promptAlpha += ((guide.prompt.text.empty() || optionsOpen || (lensNear > 0.2f && !(f.ask & ASK_CALL)) ? 0.f : 1.f) - promptAlpha) * clampf(dt / 0.12f, 0, 1); }
     /* Leaning through a wall must not show the other side. It never stays black: after a moment you are back where Snake stands. */
     bool inside = first && (f.outside > 0.62f || (f.outside > 0.08f && world->headBlocked(f.body, head))); insideFor = inside ? insideFor + dt : 0; if (insideFor > 1.2f) { rig->comeBack(); insideFor = 0; }
@@ -80,7 +87,8 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     else { world->drawRoom(stage);
         if (gameRunning && haveScreen && screen.on) { Panel p; p.tex = screen.tex; p.u1 = screen.w / 640.f; p.v1 = screen.h / 480.f; p.w = 3.6f; p.h = p.w * screen.shape; p.curve = 4.5f; p.opaque = true; p.sharpW = 640; p.sharpH = 480; world->drawPanel(stage, toMat(theatre), p); }
         }
-    if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) { drawPad(stage, i); drawTags(stage, i); }      /* in first person your hands are part of the world */
+    if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i] && !t.bare[i]) { drawPad(stage, i); drawTags(stage, i); }      /* in first person your hands are part of the world */
+    if (first && drained > 0) { world->drawVignette(stage, drained * (0.30f + 0.65f * (1 - f.moment))); for (auto &c : cue) if (c.a > 0.01f) world->drawCue(stage, c.x, c.y, c.a, pulse); }
     if (first && haveHud && hud.on) {
         if (slowness > 0.01f) { world->drawTint(4, 0, 0, 0, 0.22f * slowness); world->drawVignette(stage, 0.55f * slowness); }      /* time crawls: the world steps back behind the list */
         bool menus = f.weaponsOpen || f.itemsOpen; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
@@ -104,5 +112,5 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
     auto words = [&](TextPanel &tp, const Pose &at, float w, float used, float a) { Panel p; p.tex = tp.tex; p.v1 = used; p.w = w; p.h = w * tp.h * used / tp.w; p.alpha = a; p.onTop = true; world->drawPanel(stage, toMat(at), p); };
     if (textReady && promptAlpha > 0.02f && first && !front) { V3 d = normalize(flatten(panel.p - t.head.p)); float a = headingOf(d); words(prompt, {yawQuat(a + 3.14159265f) * Quat{std::sin(-0.07f), 0, 0, std::cos(-0.07f)}, t.head.p + d * 1.2f + V3{0, -0.37f, 0}}, 0.88f, 1, promptAlpha); }
     if (front) { Panel p; p.tex = front->tex; p.w = 1.15f; p.h = p.w * front->h / front->w; p.u1 = p.v1 = 1; p.onTop = true; world->drawPanel(stage, toMat(menuAt), p);
-        for (int i = 0; i < 2; i++) if (t.handValid[i]) { if (first) drawPad(stage, i); drawTags(stage, i); } }
+        for (int i = 0; i < 2; i++) if (t.handValid[i] && !t.bare[i]) { if (first) drawPad(stage, i); drawTags(stage, i); } }
     if (textReady) for (int h = 0; h < 2; h++) if (labelAlpha[h] > 0.02f && t.handValid[h]) { float used = std::min(1.f, (labelText[h].size() * 56 + 4.f) / label[h].h); words(label[h], besideHand(h), 0.185f, used, labelAlpha[h] * 0.95f); } }

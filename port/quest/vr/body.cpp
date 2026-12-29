@@ -1,4 +1,5 @@
 #include "body.h"
+#include <cstring>
 static V3 vec(const float *f) { return {f[0], f[1], f[2]}; }
 static V3 col(const float *m, int c) { return {m[c], m[4 + c], m[8 + c]}; }
 static V3 at(const float *m, V3 p) { return col(m, 0) * p.x + col(m, 1) * p.y + col(m, 2) * p.z + col(m, 3); }
@@ -47,3 +48,19 @@ void Body::solve(const VrScene &s, float (*m)[12], int n, const BodyDrive &d, fl
         V3 hz = col(h, 2), ax = wf.y; hz = hz - ax * dot(hz, ax); if (length(hz) > 0.2f) { hz = normalize(hz); wf.z = normalize(spin(wf.z, ax, 0.6f * std::atan2(dot(cross(wf.z, hz), ax), dot(wf.z, hz)))); wf.x = cross(wf.y, wf.z); }
         M33 mu = mul(wu, flip(lu)), mf = mul(wf, flip(lf)); if (grow > 1) { auto longer = [&](M33 &r, V3 axis) { V3 g = normalize(axis); for (V3 *v : {&r.x, &r.y, &r.z}) *v = *v + g * (dot(*v, g) * (grow - 1)); }; longer(mu, S - E); longer(mf, E - W); }
         put(m[a.upper], mu, S); put(m[a.fore], mf, E); memcpy(m[a.hand], h, 48); } }
+
+/* Right hand: fingers along -Y, they close toward +X, thumb toward +Z. The left is its mirror image across X, with a slightly longer block of fingers. */
+struct HandShape { V3 knuckle, middle, tips, thumb; float a1, a2; };      /* the middle of each row; how far the drawn fingers are bent already (radians from straight) */
+static const HandShape SHAPE[2] = {{{8, -75, 0}, {5.5f, -108, 0}, {-14, -140, 5}, {-39, -78, 37}, -0.08f, -0.55f}, {{-8, -73.5f, 0}, {-2.5f, -105.5f, 0}, {26.5f, -118.5f, 5}, {54.5f, -68, 37.5f}, 0.17f, 1.14f}};
+int handRow(float x, float y, float z, bool thumb, bool right) {
+    const float out = right ? x : -x; if (thumb) return out > 33 && z > 15 ? HAND_THUMB : HAND_PALM; if (y > -90) return HAND_PALM; if (right ? y < -115 || out > 18 : y < -125) return HAND_TIPS; return HAND_MIDDLE; }
+void bendHand(bool right, float curl, float thumb, float asDrawn, float (*m)[12]) {
+    const HandShape &s = SHAPE[right]; const float side = right ? 1.f : -1.f; for (int i = 0; i < HAND_ROWS; i++) { memset(m[i], 0, 48); m[i][0] = m[i][5] = m[i][10] = 1; } const float k = 1 - asDrawn; if (k <= 0) return;
+    /* straight: a hand at ease is never flat. closed: the first joint square to the palm, the tips back to it. */
+    const float b1 = 0.12f + curl * 1.33f, b2 = 0.42f + curl * 2.38f, r1 = (side * b1 - s.a1) * k, r2 = (side * b2 - s.a2) * k; const float long1 = 1 + (0.22f - 0.12f * curl) * k, long2 = 1 + 0.45f * (1 - curl) * k;      /* its fingers are short stubs: opening they come out to about their length */
+    auto turn = [&](float *o, float a, V3 from, V3 to, float grow, float dir) {      /* about Z: down (-Y) swings toward +X. grow: longer along `dir`, the way it points when turned */
+        const float c = std::cos(a), q = std::sin(a); float r[2][2] = {{c, -q}, {q, c}}; const float ux = std::sin(dir), uy = -std::cos(dir); float g[2][2] = {{1 + (grow - 1) * ux * ux, (grow - 1) * ux * uy}, {(grow - 1) * ux * uy, 1 + (grow - 1) * uy * uy}}, kk[2][2]; for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) kk[i][j] = g[i][0] * r[0][j] + g[i][1] * r[1][j];
+        o[0] = kk[0][0]; o[1] = kk[0][1]; o[4] = kk[1][0]; o[5] = kk[1][1]; o[3] = to.x - kk[0][0] * from.x - kk[0][1] * from.y; o[7] = to.y - kk[1][0] * from.x - kk[1][1] * from.y; o[11] = 0; };
+    turn(m[HAND_MIDDLE - 1], r1, s.knuckle, s.knuckle, long1, s.a1 + r1); const float *a = m[HAND_MIDDLE - 1]; V3 mid{a[0] * s.middle.x + a[1] * s.middle.y + a[3], a[4] * s.middle.x + a[5] * s.middle.y + a[7], 0};
+    turn(m[HAND_TIPS - 1], r2, s.middle, mid, long2, s.a2 + r2);
+    const V3 open{side * 26, -84, 68}, shut{side * 52, -84, 12}, at = lerp(open, shut, clampf(thumb, 0, 1)), d = (at - s.thumb) * k; m[HAND_THUMB - 1][3] = d.x; m[HAND_THUMB - 1][7] = d.y; m[HAND_THUMB - 1][11] = d.z; }

@@ -1,5 +1,6 @@
 /* The headset side: OpenXR session, tracking and controllers, and drawing at the headset's full rate. */
 #include "app.h"
+#include "../../../../vr/bare.h"
 #include <android/asset_manager.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
@@ -22,6 +23,9 @@ struct App {
     XrInstance instance{}; XrSystemId system{}; XrSession session{}; XrSpace space{}; XrSessionState state = XR_SESSION_STATE_UNKNOWN; bool running = false, quit = false, floorSpace = false; std::vector<std::string> have;
     Eye eye[2]; XrActionSet set{}; XrAction gripPose{}, aimPose{}, stick{}, trigger{}, triggerTouch{}, squeeze{}, stickClick{}, primary{}, secondary{}, menu{}, haptic{}; XrPath hand[2]{}; XrSpace gripSpace[2]{}, aimSpace[2]{};
     Viewer viewer; TextPanel panel; std::string shown; double nextNote = 0; bool asked = false, started = false, hush = false; double nextCheck = 0, rumbleAt = 0;
+    /* hands without controllers */
+    struct { PFN_xrLocateHandJointsEXT locate = nullptr; XrHandTrackerEXT tracker[2]{}; XrResult (XRAPI_PTR *hint)(XrSession, int32_t) = nullptr; bool works = false, aim = false; int fast = -1; } hands; BareHands bare; XrTime when = 0;
+    enum Wait { NONE, OFFER, HANDS_UP, PICK_UP } wait = NONE; double waitFrom = 0, clearFrom = 0, noHands = 0; float gone = 0; int offered = 0; bool wasBare = false; std::string card;
     bool has(const char *n) const { for (auto &e : have) if (e == n) return true; return false; } };
 
 /* --- Android bits --- */
@@ -74,6 +78,46 @@ static void readControllers(App &a, XrTime time, Tracked &t) {
         XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO}; g.action = a.stick; g.subactionPath = a.hand[h]; XrActionStateVector2f s{XR_TYPE_ACTION_STATE_VECTOR2F}; if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &g, &s)) && s.isActive) { t.stickX[h] = s.currentState.x; t.stickY[h] = s.currentState.y; }
         t.trigger[h] = flt(a.trigger, h); t.squeeze[h] = flt(a.squeeze, h); t.touch[h] = btn(a.triggerTouch, h); t.stickClick[h] = btn(a.stickClick, h); t.primary[h] = btn(a.primary, h); t.secondary[h] = btn(a.secondary, h); }
     t.menu = btn(a.menu, 0); }
+/* --- hands without controllers. Lay them down and the headset sees your hands instead, if that is allowed in its settings. Never fatal: without it everything is as before. --- */
+static void initHands(App &a) {
+    if (!a.has(XR_EXT_HAND_TRACKING_EXTENSION_NAME)) { vrLog("hands: not offered by this headset"); return; }
+    XrSystemHandTrackingPropertiesEXT can{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT}; XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES, &can}; if (XR_FAILED(xrGetSystemProperties(a.instance, a.system, &sp)) || !can.supportsHandTracking) { vrLog("hands: switched off"); return; }
+    PFN_xrCreateHandTrackerEXT create = nullptr; xrGetInstanceProcAddr(a.instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction *)&create); xrGetInstanceProcAddr(a.instance, "xrLocateHandJointsEXT", (PFN_xrVoidFunction *)&a.hands.locate); if (!create || !a.hands.locate) return;
+    XrHandTrackingDataSourceEXT seen = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT; XrHandTrackingDataSourceInfoEXT src{XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT, nullptr, 1, &seen};      /* what the cameras see, not hands guessed from a controller */
+    for (int h = 0; h < 2; h++) { XrHandTrackerCreateInfoEXT ci{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT}; ci.hand = h ? XR_HAND_RIGHT_EXT : XR_HAND_LEFT_EXT; ci.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT; if (a.has(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME)) ci.next = &src; XrResult r = create(a.session, &ci, &a.hands.tracker[h]); if (XR_FAILED(r)) { vrLog("hands: %d", r); return; } }
+    if (a.has("XR_META_hand_tracking_frequency_hint")) xrGetInstanceProcAddr(a.instance, "xrSetHandTrackingFrequencyHintMETA", (PFN_xrVoidFunction *)&a.hands.hint);
+    a.hands.aim = a.has(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME); a.hands.works = true; vrLog("hands: ready%s", a.hands.hint ? ", fast on demand" : ""); }
+static void readHands(App &a, XrTime time, double now, Tracked &t) {
+    HandSample s[2]; bool controller[2] = {t.handValid[0], t.handValid[1]};
+    if (a.hands.works && a.state == XR_SESSION_STATE_FOCUSED) for (int h = 0; h < 2; h++) {
+        XrHandJointLocationEXT at[XR_HAND_JOINT_COUNT_EXT]; XrHandJointVelocityEXT v[XR_HAND_JOINT_COUNT_EXT]; memset(at, 0, sizeof at); memset(v, 0, sizeof v); XrHandTrackingAimStateFB aim{XR_TYPE_HAND_TRACKING_AIM_STATE_FB}; XrHandJointVelocitiesEXT vel{XR_TYPE_HAND_JOINT_VELOCITIES_EXT, a.hands.aim ? &aim : nullptr, XR_HAND_JOINT_COUNT_EXT, v}; XrHandJointLocationsEXT loc{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, &vel, XR_FALSE, XR_HAND_JOINT_COUNT_EXT, at};
+        XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT}; li.baseSpace = a.space; li.time = time; if (XR_FAILED(a.hands.locate(a.hands.tracker[h], &li, &loc)) || !loc.isActive) continue;
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT; bool whole = true; for (int i : {0, 5, 7, 10, 12, 15, 17, 20, 22, 25}) whole = whole && (at[i].locationFlags & need) == need; if (!whole) continue;
+        s[h].active = true; s[h].sure = at[0].locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT; s[h].palm = toPose(at[0].pose); if (v[0].velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) { s[h].velocityKnown = true; s[h].velocity = {v[0].linearVelocity.x, v[0].linearVelocity.y, v[0].linearVelocity.z}; }
+        for (int f = 0; f < 5; f++) { const int k = f ? 2 + f * 5 : 3, e = f ? 5 + f * 5 : 5; s[h].knuckle[f] = toPose(at[k].pose).p; s[h].tip[f] = toPose(at[e].pose).p; }
+        if (a.hands.aim && aim.status & XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB) s[h].tip[0] = s[h].knuckle[0] + V3{0, 1, 0};      /* pinching with the palm to your face is for the headset itself */
+        if (h == 0 && a.hands.aim && aim.status & XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB) t.menu = true; }
+    a.bare.update(s, controller, now, t); }
+/* A fist fight, and what your hands are at. The game holds still while you lay the controllers down, whenever your hands are out of sight, and until you have the
+ * controllers back. Returns whether it has to wait. */
+static void drawCard(App &a, const std::string &title, const std::string &text, const std::string &foot) {
+    std::string all = title + text + foot; if (all == a.card) return; a.card = all; a.shown.clear(); TextPanel &p = a.panel; p.begin(0.015f, 0.03f, 0.03f, 0.95f); p.box(0, 0, (float)p.w, 6, 0xE8402C, 1); p.text((p.w - p.width(76, title)) / 2, 64, 76, 0xFFFFFF, title); float y = 210; size_t i = 0;
+    while (i <= text.size()) { size_t e = text.find('\n', i); if (e == std::string::npos) e = text.size(); std::string l = text.substr(i, e - i); size_t c = l.find('|'); if (c == std::string::npos) p.text((p.w - p.width(42, l)) / 2, y, 42, 0xD8F4EC, l); else { p.text(500 - p.width(40, l.substr(0, c)), y, 40, 0xFFB45A, l.substr(0, c)); p.text(540, y, 40, 0xE6FFF6, l.substr(c + 1)); } y += 60; i = e + 1; }
+    if (!foot.empty()) p.text((p.w - p.width(38, foot)) / 2, p.h - 92.f, 38, 0x7FD9C0, foot); p.end(); shared.menu.dirty = true; }
+static bool hold(App &a, const Tracked &t, double now, float dt) {
+    if (shared.stage != Stage::Running || a.state != XR_SESSION_STATE_FOCUSED) { a.gone = 0; return a.wait != App::NONE; } const RigFrame f = shared.rig.frame(now); const bool controller = (t.handValid[0] && !t.bare[0]) || (t.handValid[1] && !t.bare[1]), both = a.bare.seen(0) && a.bare.seen(1), can = a.hands.works && shared.settings.bareHands; const int duel = f.duel;
+    if (a.hands.hint && a.hands.fast != (duel != 0)) { a.hands.fast = duel != 0; a.hands.hint(a.session, duel ? 2 : 1); }      /* follow quick hands, but only while it is worth its price */
+    if (controller) a.wasBare = false; else if (both) a.wasBare = true;
+    bool ready = false; switch (a.wait) {
+    case App::NONE: { bool none = false; if (f.firstPerson && !shared.menu.open) { if (duel && controller && can && !(a.offered >> duel & 1)) { a.offered |= 1 << duel; a.wait = App::OFFER; a.waitFrom = now; a.clearFrom = 0; vrLog("duel %d: offered", duel); return true; }
+            none = !controller && !(duel && both); } a.gone = none ? a.gone + dt : 0; if (a.gone > (duel ? 0.9f : a.wasBare ? 0.8f : 4.f)) { a.wait = duel && can ? App::HANDS_UP : App::PICK_UP; a.waitFrom = now; a.clearFrom = 0; a.gone = 0; vrLog("waiting for %s", a.wait == App::HANDS_UP ? "hands" : "a controller"); } return a.wait != App::NONE; }
+    case App::OFFER: if (now - a.waitFrom > 0.6 && (t.primary[0] || t.primary[1])) { a.wait = App::NONE; vrLog("duel: with controllers"); return false; } ready = both; break;
+    case App::HANDS_UP: ready = both || controller; break;
+    case App::PICK_UP: ready = controller || (duel && both); break; }
+    if (!ready || shared.menu.open) a.clearFrom = 0; else if (a.clearFrom == 0) a.clearFrom = now; else if (now - a.clearFrom > (controller ? 0.25 : 0.6)) { vrLog("%s", controller ? "controllers back" : "duel: bare hands"); a.wait = App::NONE; a.gone = 0; return false; }
+    if (controller) a.noHands = now; else if (both) a.noHands = now;
+    if (a.wait == App::OFFER && now - a.noHands > 5) drawCard(a, "MAN TO MAN", "Your hands are not seen yet.\n\nHold them up in front of you, in good light.\nHand tracking has to be allowed\nin the headset's own settings.", "Or pick up a controller and press A"); else if (a.wait == App::OFFER) drawCard(a, "MAN TO MAN", "Lay both controllers down and raise your fists.\nClear an arm's length around you first.\n\nFists up|you go for him\nPunch|as hard as you like\nBefore your face|you block\nStep or lean|you move that way\nHands down|the fight waits for you", controller ? "Or press A or X and keep the controllers" : "Raise your fists"); else if (a.wait == App::HANDS_UP) drawCard(a, "HANDS UP", "The fight waits for you.\n\nRaise both hands where you can see them,\nor pick up a controller.", ""); else drawCard(a, "CONTROLLERS", "Pick up your controllers to go on.", "");
+    a.viewer.front = &a.panel; return true; }
 static void buzz(App &a, int h, float strength, float seconds) {
     XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = clampf(strength, 0, 1); v.duration = (XrDuration)(seconds * 1e9); v.frequency = XR_FREQUENCY_UNSPECIFIED; XrHapticActionInfo i{XR_TYPE_HAPTIC_ACTION_INFO}; i.action = a.haptic; i.subactionPath = a.hand[h]; xrApplyHapticFeedback(a.session, &i, (XrHapticBaseHeader *)&v); }
 
@@ -83,7 +127,7 @@ static bool initXr(App &a) {
     XrLoaderInitInfoAndroidKHR li{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR}; li.applicationVM = a.android->activity->vm; li.applicationContext = a.android->activity->clazz; CHECK(init((XrLoaderInitInfoBaseHeaderKHR *)&li));
     uint32_t n = 0; xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr); std::vector<XrExtensionProperties> all(n, {XR_TYPE_EXTENSION_PROPERTIES}); xrEnumerateInstanceExtensionProperties(nullptr, n, &n, all.data());
     std::vector<const char *> on; auto want = [&](const char *e) { for (auto &x : all) if (!strcmp(x.extensionName, e)) { on.push_back(e); a.have.push_back(e); return; } };
-    want(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME); want(XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME); want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME); want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME); want("XR_EXT_local_floor"); want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+    want(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME); want(XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME); want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME); want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME); want("XR_EXT_local_floor"); want(XR_EXT_HAND_TRACKING_EXTENSION_NAME); want(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME); want(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME); want("XR_META_hand_tracking_frequency_hint"); want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR droid{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR}; droid.applicationVM = a.android->activity->vm; droid.applicationActivity = a.android->activity->clazz;
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO}; ci.next = &droid; strcpy(ci.applicationInfo.applicationName, "Snake VR"); ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34); ci.enabledExtensionCount = (uint32_t)on.size(); ci.enabledExtensionNames = on.data(); CHECK(xrCreateInstance(&ci, &a.instance));
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO}; sg.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY; CHECK(xrGetSystem(a.instance, &sg, &a.system));
@@ -104,7 +148,7 @@ static bool initXr(App &a) {
         n = 0; CHECK(xrEnumerateSwapchainImages(y.chain, 0, &n, nullptr)); y.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR}); CHECK(xrEnumerateSwapchainImages(y.chain, n, &n, (XrSwapchainImageBaseHeader *)y.images.data()));
         glGenRenderbuffers(1, &y.depth); glBindRenderbuffer(GL_RENDERBUFFER, y.depth); if (texMs && rbMs) rbMs(GL_RENDERBUFFER, 4, GL_DEPTH_COMPONENT24, y.w, y.h); else glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, y.w, y.h);
         y.fbo.resize(n); glGenFramebuffers((GLsizei)n, y.fbo.data()); for (uint32_t i = 0; i < n; i++) { glBindFramebuffer(GL_FRAMEBUFFER, y.fbo[i]); if (texMs && rbMs) texMs(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, y.images[i].image, 0, 4); else glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, y.images[i].image, 0); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, y.depth); if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) vrLog("eye buffer %u incomplete", i); } }
-    vrLog("eye buffers %dx%d", a.eye[0].w, a.eye[0].h); return initActions(a); }
+    vrLog("eye buffers %dx%d", a.eye[0].w, a.eye[0].h); initHands(a); return initActions(a); }
 static void sessionStarted(App &a) {
     /* The game moves 30 times a second, so 90 pictures a second shows every step for the same length of time. */
     PFN_xrRequestDisplayRefreshRateFB rate = nullptr; if (a.has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) && XR_SUCCEEDED(xrGetInstanceProcAddr(a.instance, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction *)&rate)) && rate) vrLog("90 Hz: %d", rate(a.session, 90));
@@ -121,7 +165,7 @@ static void look(App &a, const Tracked &t, double now) {
     if (!a.started && now > a.nextCheck) { a.nextCheck = now + 0.5;
         if (storageAllowed(a)) { a.started = true; mkdir(shared.home.c_str(), 0755); loadSettings(shared.settings, shared.home + "/settings.txt"); a.viewer.guide.lesson = shared.settings.lesson; a.viewer.guide.tips = shared.settings.tips; shared.menu.dirty = true; loadImage(a); startGame(a.display, a.gameContext, a.gameSurface, {"/sdcard/Download", shared.home, "/sdcard/Documents", "/sdcard/Android/data/com.mapletrex.mgsvr/files"}); }
         else { if (!a.asked) { a.asked = true; askStorage(a); } shared.say(Stage::NeedPermission, "Please allow access to files.\n\nThe app needs it to read your game discs\nand to keep your saved games."); } }
-    if (t.primary[0] || t.primary[1]) shared.startTap = true;
+    if (t.primary[0] || t.primary[1] || t.pinch[0] || t.pinch[1]) shared.startTap = true;
     if (shared.menu.open) { if (shared.menu.dirty) { shared.menu.draw(a.panel, shared.settings); a.shown.clear(); } a.viewer.front = &a.panel; }
     else if (st != Stage::Running) { std::string m = shared.said(); if (m != a.shown) { a.shown = m; a.panel.begin(0.015f, 0.05f, 0.045f, 0.94f); a.panel.box(0, 0, (float)a.panel.w, 5, 0x3FE0B0, 1); float y = 60; size_t i = 0; while (i <= m.size()) { size_t e = m.find('\n', i); if (e == std::string::npos) e = m.size(); a.panel.text(60, y, 44, 0xE6FFF6, m.substr(i, e - i)); y += 54; i = e + 1; } a.panel.end(); shared.menu.dirty = true; } a.viewer.front = &a.panel; }
     else a.viewer.front = nullptr;
@@ -140,9 +184,9 @@ static bool frame(App &a) {
     if (fs.shouldRender) {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO}; li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO; li.displayTime = fs.predictedDisplayTime; li.space = a.space; XrViewState vs{XR_TYPE_VIEW_STATE}; XrView v[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}; uint32_t n = 0; CHECK(xrLocateViews(a.session, &li, &vs, 2, &n, v));
         if ((vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
-            Tracked t; Pose e[2] = {toPose(v[0].pose), toPose(v[1].pose)}; t.headValid = vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT; t.head = {e[0].q, (e[0].p + e[1].p) * 0.5f}; double now = appNow(); if (a.state == XR_SESSION_STATE_FOCUSED) readControllers(a, fs.predictedDisplayTime, t);
-            look(a, t, now); setPaused(shared.menu.open || a.state != XR_SESSION_STATE_FOCUSED);
-            Tracked play = t; bool any = t.primary[0] || t.primary[1] || t.secondary[0] || t.secondary[1] || t.trigger[0] > 0.3f || t.trigger[1] > 0.3f; if (shared.menu.open) a.hush = true; else if (!any) a.hush = false;      /* the press that closes the panel is not for Snake */
+            Tracked t; Pose e[2] = {toPose(v[0].pose), toPose(v[1].pose)}; t.headValid = vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT; t.head = {e[0].q, (e[0].p + e[1].p) * 0.5f}; double now = appNow(); if (a.state == XR_SESSION_STATE_FOCUSED) readControllers(a, fs.predictedDisplayTime, t); readHands(a, fs.predictedDisplayTime, now, t);
+            static double before = now; const float dt = clampf(float(now - before), 0, 0.1f); before = now; look(a, t, now); const bool waits = hold(a, t, now, dt); if (!waits) a.card.clear(); setPaused(shared.menu.open || waits || a.state != XR_SESSION_STATE_FOCUSED);
+            Tracked play = t; bool any = t.primary[0] || t.primary[1] || t.secondary[0] || t.secondary[1] || t.trigger[0] > 0.3f || t.trigger[1] > 0.3f; if (shared.menu.open || waits) a.hush = true; else if (!any) a.hush = false;      /* the press that closes the panel is not for Snake */
             if (a.hush) { play.trigger[0] = play.trigger[1] = play.squeeze[0] = play.squeeze[1] = 0; for (int i = 0; i < 2; i++) { play.stickX[i] = play.stickY[i] = 0; play.touch[i] = play.primary[i] = play.secondary[i] = play.stickClick[i] = false; } }
             play.menu = false; shared.rig.sample(play, now); a.viewer.begin(now, t);
             for (int i = 0; i < 2; i++) { Eye &y = a.eye[i]; uint32_t k = 0; XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO}; CHECK(xrAcquireSwapchainImage(y.chain, &ai, &k)); XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; wi.timeout = XR_INFINITE_DURATION; CHECK(xrWaitSwapchainImage(y.chain, &wi));

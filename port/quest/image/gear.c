@@ -51,8 +51,11 @@ void GearTick(const VrInput *in, int active) {
     if (glass && (GM_Item == IT_Scope || GM_Item == IT_Camera) && glass->filename == glass_file) { if (in->steer && !GV_PauseLevel) { int y, p; GearTurn(in, &y, &p); look->vy = (look->vy + y) & 4095; p += look->vx; look->vx = p < -900 ? -900 : p > 900 ? 900 : p; } if (in->set_item == -1 && in->enabled && !GV_PauseLevel) { GM_Item = IT_None; Se(SE_ITEM_EQUIP); return; } }
     else if (GM_Item != IT_Scope && GM_Item != IT_Camera) glass = NULL;
     if (!active) return;
-    if (in->set_weapon != -2 && MayChange(PLAYER_WEAPON_DISABLE)) { int v = in->set_weapon; if (v < 0) v = WP_None; if (v != w && (v == WP_None || (v < WP_Max && GM_Weapons[v] >= 0 && !menu_weapon_isWeaponDisabled_8003DF30(v)))) { GM_Weapon = v; GM_WeaponChanged = 1; Se(SE_ITEM_EQUIP); } }
-    if (in->set_item != -2 && MayChange(PLAYER_ITEM_DISABLE)) { int v = in->set_item; if (v < 0) v = IT_None; if (v != GM_Item && (v == IT_None || (v < IT_Max && GM_Items[v] > 0 && !is_disable_item(v)))) { GM_Item = v; Se(SE_ITEM_EQUIP); } }
+    /* Hit, falling or getting up, the game takes no change for a moment. What you asked for then happens as soon as it can, within a second. */
+    static int want[2] = {-2, -2}, till[2]; if (in->set_weapon != -2) want[0] = in->set_weapon, till[0] = 30; if (in->set_item != -2) want[1] = in->set_item, till[1] = 30;
+    if (want[0] != -2 && MayChange(PLAYER_WEAPON_DISABLE)) { int v = want[0]; want[0] = -2; if (v < 0) v = WP_None; if (v != w && (v == WP_None || (v < WP_Max && GM_Weapons[v] >= 0 && !menu_weapon_isWeaponDisabled_8003DF30(v)))) { GM_Weapon = v; GM_WeaponChanged = 1; Se(SE_ITEM_EQUIP); } }
+    if (want[1] != -2 && MayChange(PLAYER_ITEM_DISABLE)) { int v = want[1]; want[1] = -2; if (v < 0) v = IT_None; if (v != GM_Item && (v == IT_None || (v < IT_Max && GM_Items[v] > 0 && !is_disable_item(v)))) { GM_Item = v; Se(SE_ITEM_EQUIP); } }
+    for (int i = 0; i < 2; i++) if (want[i] != -2 && --till[i] <= 0) want[i] = -2;
     if (in->use_item >= 0 && in->use_item < IT_Max && GM_Items[in->use_item] > 0 && MayChange(PLAYER_ITEM_DISABLE)) Use(in->use_item); }
 void GearScene(VrScene *s) {
     for (int i = 0; i < WP_Max && i < 10; i++) s->weapons[i] = GM_Weapons[i] < 0 ? -1 : menu_weapon_isWeaponDisabled_8003DF30(i) ? -2 : GM_Weapons[i];

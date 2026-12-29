@@ -16,6 +16,6 @@ public:
     void notice(const std::string &text, double until) { noticeText = text; noticeUntil = until; }
 private:
     std::string noticeText; double noticeUntil = 0;
-    void labels(const RigFrame &f, const RigSettings &s, bool options); bool ask(const RigFrame &f, const RigSettings &s, double now, float dt); bool gear(const RigFrame &f, const RigSettings &s, float dt); float tipShown = 0, sightShown = 0, rideShown = 0; int tipNow = 0, lastSight = 0, lastRide = 0; void teach(const RigFrame &f, const Tracked &t, const RigSettings &s, float dt);
+    void labels(const RigFrame &f, const RigSettings &s, bool options); bool ask(const RigFrame &f, const RigSettings &s, double now, float dt); bool gear(const RigFrame &f, const RigSettings &s, float dt); float tipShown = 0, duelShown = 0, jamShown = 0, sightShown = 0, rideShown = 0; int tipNow = 0, lastSight = 0, lastRide = 0; void teach(const RigFrame &f, const Tracked &t, const RigSettings &s, float dt);
     double last = 0; float moved = 0, ran = 0, turned = 0, shown = 0, praise = 0, headYaw = 0; bool opened = false, was = false; std::string praised; Hint kept;
-    float shownFor[12] = {}; double seenAt[12] = {-99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99}; int holdId = -1; double holdUntil = 0; };
+    float shownFor[12] = {}; double seenAt[12] = {-99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99}; int holdId = -1; double holdUntil = 0; bool wasSeen = false, sayIt = false; };

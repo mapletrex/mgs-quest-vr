@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- the fist fights can be fought without controllers -->
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
     <queries>
@@ -13,6 +16,7 @@
     </queries>
     <application android:label="Snake VR" android:icon="@drawable/icon" android:hasCode="false" android:requestLegacyExternalStorage="true" android:allowBackup="false" android:extractNativeLibs="true">
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s|questpro|quest2" />
+        <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
         <activity android:name="android.app.NativeActivity"
             android:exported="true"
             android:launchMode="singleTask"

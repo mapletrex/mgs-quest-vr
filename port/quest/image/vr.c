@@ -22,6 +22,7 @@
 #include "gear.h"
 #include "panel.h"
 #include "sky.h"
+#include "enemy/enemy.h"
 #undef printf
 #include "include/linkvar.h"
 extern int DG_CurrentGroupID;
@@ -239,13 +240,48 @@ static int Interrupted(void) {
 static unsigned Reeling(unsigned b) { int right = menus->field_2A_state == MENU_RIGHT_OPEN; unsigned key = right ? PAD_R2 : PAD_L2; if (b & key || !(GM_PlayerStatus & (right ? PLAYER_WEAPON_DISABLE : PLAYER_ITEM_DISABLE))) { reeling = 0; return b; } reeling++; return b | key; }
 /* The list is closing on another weapon than the one in his hand: what was held for the old one must not set off the new one. */
 static int Another(void) { Menu_Inventory *m = &menus->field_1F0_menu_weapon; Menu_Item_Unknown *l = m->field_C_alloc; return menus->field_2A_state == MENU_RIGHT_OPEN && m->field_10_state == 3 && l && l->field_20_array[l->field_0_main.field_4_selected_idx].field_0_id != GM_Weapon; }
+/* ---- the moment a guard sees you ----
+ * He starts, the "!" stands over his head, and for two thirds of a second nobody else knows. Then he calls it in, whatever has happened to him meanwhile. Here
+ * that moment is stretched: the world crawls while you turn and deal with him, and whoever is down before it is over tells nobody. What your own hands do
+ * keeps its pace: the world hurries along for exactly as long as a shot or a punch needs it to. */
+enum { MOMENT = 125, SPOTTERS = 8 };
+static struct { WatcherWork *who; int down; } spot[SPOTTERS]; static int spots, moment, moment_all, after, to_pass, passing, rush, stopped, paces;
+extern void s00a_command_800CB3F0(WatcherWork *); static int Punching(void);
+static int Here(WatcherWork *w) { for (int i = 1; i < 96; i++) if (GM_WhereList[i] == &w->control) return w->target != NULL && !w->faseout; return 0; }
+static int Beaten(WatcherWork *w) { int a = w->unknown.last_set; return w->target->vital <= 0 || w->target->captured || (a >= ACTION27 && a <= ACTION41) || a >= ACTION46; }      /* held, falling, on the floor, blinded. Staggering from a hit is not enough */
+static int Broken(void) {
+    return GM_LoadRequest || GM_LoadComplete <= 0 || GM_GameStatus & (STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE | STATE_GAME_OVER | STATE_TAKING_PHOTO) || GM_PlayerStatus & PLAYER_PAD_OFF || GM_Vitality <= 0 || GM_GameOverTimer || GV_PauseLevel & ~GV_PAUSE_MENU || !GM_PlayerBody; }
+static void MomentOver(void) { moment = after = spots = rush = 0; }
+static void Spotted(WatcherWork *w) {
+    if (!input.enabled || !input.moment || !Active() || scene.ride || GM_AlertMode != ALERT_OFF || w->think2 != 7 || w->think3 != 14 || Broken() || !Here(w)) return;
+    int i = 0; while (i < spots && spot[i].who != w) i++; if (i == SPOTTERS) return; if (i == spots) spots++; spot[i].who = w; spot[i].down = 0;
+    if (!moment) { moment = moment_all = MOMENT; if (!after) { to_pass = 5; paces = 0; } } else if (moment < 80) { moment = 80; if (moment_all < 80) moment_all = 80; } after = 0;
+    printf("[moment] %d seen by %x, %d of them\n", GV_Time, w->control.name, spots); }
+void __real_ENE_PutMark(WatcherWork *w, int mark); void __wrap_ENE_PutMark(WatcherWork *w, int mark) { __real_ENE_PutMark(w, mark); if (mark == 0) Spotted(w); }
+/* Once a tick, when it is known what your hands do and before anything else moves. */
+static void Moment(int edge) {
+    if (!moment && !after) return;
+    if (!Active() || scene.ride || !input.moment || GM_AlertMode != ALERT_OFF || Broken()) { printf("[moment] %d broken off: alert %d status %x game %x\n", GV_Time, GM_AlertMode, GM_PlayerStatus, GM_GameStatus); MomentOver(); return; }
+    if (ListOpen()) return;                                                 /* its own slow motion; the clock waits */
+    int up = 0; for (int i = 0; i < spots; i++) { WatcherWork *w = spot[i].who; if (!Here(w)) { spot[i--] = spot[--spots]; continue; }
+        if (Beaten(w)) { if (!spot[i].down) { spot[i].down = 1; printf("[moment] %d %x is out of it: %d life %d\n", GV_Time, w->control.name, w->unknown.last_set, w->target->vital); } if (w->think2 == 7) { w->think1 = 0; s00a_command_800CB3F0(w); } w->alert_level = 0; continue; }
+        if (spot[i].down) continue;
+        if (w->think2 == 7 && w->think3 == 14) { if (moment > 1) { if (w->count3 > 17) w->count3 = 17; } else w->count3 = 20; if (w->alert_level > 100) w->alert_level = 100; } up++; }
+    if (moment && !up) { printf("[moment] %d nobody was told, %d ticks to spare\n", GV_Time, moment); moment = 0; after = 30; }      /* and then the world picks up speed again */
+    else if (moment && !--moment) { printf("[moment] %d too late\n", GV_Time); MomentOver(); return; }
+    else if (after && !--after) { MomentOver(); return; }
+    if (input.set_weapon != -2 || input.hurry == 1 || Punching()) { if (rush < 3) rush = 3; } else if (edge && rush < 2) rush = 2;
+    int gap = after ? after > 15 ? 4 : 2 : paces & 1 ? 7 : 5; if (input.hurry == 2) { gap = 2; if (to_pass > 2) to_pass = 2; }
+    if (rush) { rush--; passing = 1; to_pass = rush ? 1 : gap; } else if (--to_pass <= 0) { passing = 1; paces++; to_pass = gap; } else { passing = 0; stopped = 1; GV_PauseLevel |= GV_PAUSE_MENU; } }
 void __real_GV_ExecActorSystem(void);
 void __wrap_GV_ExecActorSystem(void) {
+    passing = 1;
     static const unsigned char gap[] = {2, 3, 5, 8, 11}; crawling = ListOpen() && input.enabled && input.slow && Active() && GV_PauseLevel == GV_PAUSE_MENU; passes = 0;
     if (crawling) { int closing = (menus->field_2A_state == MENU_RIGHT_OPEN ? menus->field_1F0_menu_weapon : menus->field_1DC_menu_item).field_10_state == 3; if (reeling) closing = 1; if (closing && to_go > 2) to_go = 2;
         if (--to_go <= 0) { passes = 1; to_go = closing ? 1 : gap[gaps_done]; if (gaps_done < 4) gaps_done++; GV_PauseLevel = 0; } }
     else to_go = gaps_done = reeling = 0;
     __real_GV_ExecActorSystem();
+    if (stopped) { stopped = 0; if (!ListOpen()) GV_PauseLevel &= ~GV_PAUSE_MENU; }
     if (passes && ListOpen()) GV_PauseLevel |= GV_PAUSE_MENU;
     if (crawling && ListOpen() && Interrupted()) { int right = menus->field_2A_state == MENU_RIGHT_OPEN; printf("[vr] list closed: status %x game %x\n", GM_PlayerStatus, GM_GameStatus); menus->field_2A_state = MENU_CLOSED; GV_PauseLevel &= ~GV_PAUSE_MENU; if (right) menu_weapon_update_helper2_helper2_8003E3B0(menus); else menu_item_close(menus); }
 #ifdef VR_TRACE
@@ -275,7 +311,7 @@ static void Capture(int which) {
         int st = GM_PlayerStatus, stance = GM_PlayerStance;
         scene.flags |= VR_PLAYER | (fp ? VR_FIRST_PERSON : 0) | (GM_AlertMode >= ALERT_ACTIVE ? VR_ALERT : 0) | (st & PLAYER_ATTACK || Scoped() ? VR_AIMING : 0) | (st & PLAYER_INTRUDE ? VR_INTRUDE : 0)
             | ((st & PLAYER_PAD_OFF) || (GM_GameStatus & STATE_PADRELEASE) ? VR_PAD_OFF : 0) | (st & PLAYER_CB_BOX ? VR_BOX : 0) | (st & PLAYER_CAUTION ? VR_ON_WALL : 0)
-            | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | (GV_PauseLevel || crawling ? VR_MENU : 0)
+            | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | ((stopped ? GV_PauseLevel & ~GV_PAUSE_MENU : GV_PauseLevel) || crawling ? VR_MENU : 0)
             | (GM_Weapon == WP_Socom ? VR_RELEASE_FIRE : 0) | radar_flags;
         radar_flags = 0;
         scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = Foot(c); scene.facing = c->rot.vy & 4095;
@@ -303,10 +339,12 @@ static void Capture(int which) {
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
     if (fp && PanelState() == PANEL_CHOOSING) scene.flags |= VR_PANEL;
     scene.ahead = 1; scene.still = 0; if (fp && ListOpen() && input.slow) { if (!crawling && to_go <= 0) to_go = 1; scene.flags |= VR_SLOW; scene.ahead = to_go > 0 ? to_go : 1; scene.still = !passes; }
-    scene.ask = 0; if (fp) { if (!scene.ride) Situation(); Skeleton(); }
+    scene.moment = 0; scene.spotters = 0; if (fp && (moment || after)) { scene.flags |= VR_MOMENT; scene.moment = moment ? (float)moment / moment_all : 0; if (!ListOpen()) { scene.ahead = to_pass > 0 ? to_pass : 1; scene.still = !passing; }
+        for (int i = 0; i < spots && scene.spotters < 4; i++) { WatcherWork *w = spot[i].who; if (!Here(w) || !w->body.objs || w->body.objs->n_models < 7) continue; VrSpotter *v = &scene.spotter[scene.spotters++]; v->body = (uint32_t)w->body.objs; v->gun = (uint32_t)w->weapon.objs; v->down = spot[i].down; for (int k = 0; k < 3; k++) v->at[k] = w->body.objs->objs[6].world.t[k]; } }
+    scene.ask = 0; scene.duel = DUEL_NONE; if (fp) { if (!scene.ride) Situation(); Skeleton(); Foe(); }
     if (fp && was && c) {                                                                    /* write down anything that should not happen, for the problem report */
         static SVECTOR p; static int tick, told, steps; int dx = c->mov.vx - p.vx, dy = c->mov.vy - p.vy, dz = c->mov.vz - p.vz, d = SquareRoot0(dx * dx + dz * dz); steps++;
-        if (GV_Time == tick + 1 && (d > 260 || dy > 450 || dy < -450) && told < 40) { told++; printf("[odd] jump %d,%d,%d to %d,%d,%d floor %d/%d on %d r %d flags %x status %x map %x step %d,%d\n", p.vx, p.vy, p.vz, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->skip_flag, GM_PlayerStatus, c->map ? c->map->index : 0, (int)input.step[0], (int)input.step[1]); }
+        if (GV_Time == tick + 1 && (d > (moment || after ? 420 : 260) || dy > 450 || dy < -450) && told < 40) { told++; printf("[odd] jump %d,%d,%d to %d,%d,%d floor %d/%d on %d r %d flags %x status %x map %x step %d,%d\n", p.vx, p.vy, p.vz, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->skip_flag, GM_PlayerStatus, c->map ? c->map->index : 0, (int)input.step[0], (int)input.step[1]); }
         if (bars && (GV_Time & 127) == 1) printf("[bars] first person under black bars\n");
         if (steps == 1 || steps == 60 || steps == 300) printf("[spot] %s %d,%d,%d floor %d/%d on %d r %d height %d status %x run %d\n", scene.stage, c->mov.vx, c->mov.vy, c->mov.vz, c->levels[0], c->levels[1], c->grounded, c->r_sphere, c->height, GM_PlayerStatus, (int)scene.run_speed);
         p = c->mov; tick = GV_Time; }
@@ -394,7 +432,13 @@ static int Settled(void) { static const void *const l[] = {sna_anim_idle_8005275
 /* On the pad he punches, punches and kicks if the button comes again within a fifth of a second. No fist is that quick, so here every punch of yours
  * lands by itself, one that comes a little early waits its turn, and the third in a row has the force of the kick. */
 static int row, row_at, heavy, queued; static int Punching(void) { static const void *const l[] = {sna_anim_punch_80058C10, 0}; return In(l); }
-static unsigned Fist(void) { row = GV_Time - row_at < 40 ? row + 1 : 1; row_at = GV_Time; heavy = row >= 3 ? 10 : 0; if (heavy) row = 0; return PAD_CIRCLE; }
+#ifdef VR_TRACE
+int vr_test_weak; static void Weaken(void) { int n; TARGET *t; if (!vr_test_weak) return; GM_GetTargets(&n, &t); if (vr_test_weak < 0) { static int was[64][3]; for (int i = 0; i < n && i < 64; i++) if (t[i].side == ENEMY_SIDE && (was[i][0] != t[i].class || was[i][1] != t[i].vital || t[i].damaged)) { was[i][0] = t[i].class; was[i][1] = t[i].vital; printf("[aim] %d target %d class %x vital %d damaged %x by %d how %d at %d %d %d size %d %d %d\n", GV_Time, i, t[i].class, t[i].vital, t[i].damaged, t[i].damage, t[i].a_mode, t[i].center.vx, t[i].center.vy, t[i].center.vz, t[i].size.vx, t[i].size.vy, t[i].size.vz); } return; } for (int i = 0; i < n; i++) if (t[i].class && t[i].side == ENEMY_SIDE && t[i].vital > vr_test_weak && t[i].vital < 9000) { printf("[weak] target %d had %d\n", i, t[i].vital); t[i].vital = vr_test_weak; } }
+#endif
+static int blow_at, blow_way; void Foe(void);
+/* A blow goes at whoever stands about where you look, not a hand's breadth past him. */
+static void Take(void) { int yaw = -1, pitch = 0, h = input.heading, d; blow_at = -99; if (!GM_PlayerBody || GM_PlayerBody->objs->n_models < 7 || !GM_PlayerControl->map) return; GM_GetHomingTarget2(&GM_PlayerBody->objs->objs[6].world, h, &yaw, &pitch, GM_PlayerControl->map->index, 2000, 640); if (yaw < 0) return; d = ((yaw - h + 2048) & 4095) - 2048; if (d < 640 && d > -640) blow_at = GV_Time, blow_way = yaw & 4095; }
+static unsigned Fist(void) { if (!scene.ride) Take(); row = GV_Time - row_at < 40 ? row + 1 : 1; row_at = GV_Time; heavy = row >= 3 || moment ? 10 : 0; if (heavy) row = 0; return PAD_CIRCLE; }      /* a guard still staring at you goes down with the first one */
 void __real_GM_SetPowerTarget(TARGET *t, int mode, int how, int life, int faint, SVECTOR *force);
 void __wrap_GM_SetPowerTarget(TARGET *t, int mode, int how, int life, int faint, SVECTOR *force) {
     char *me = (char *)GM_PlayerControl; int mine = me && (char *)t > me && (char *)t < me + 4096; SVECTOR far_; if (heavy && how == 3 && mine && (Punching() || scene.ride == RIDE_FIGHT)) { heavy = 0; how = 4; faint = 3; far_ = *force; far_.vx *= 2; far_.vz *= 2; force = &far_; }
@@ -459,13 +503,14 @@ static int Drive(GV_ACT *a) {
     if (input.original) { if (!Usual(a)) GM_ActControl(c); if (c->grounded & 1 && c->levels[0] > -30000) Remember(c); return 1; }
     int own = c->step.vx * c->step.vx + c->step.vz * c->step.vz;                            /* learn how fast he runs, so guards and timers stay fair */
     if ((GM_PlayerStatus & PLAYER_MOVE) && GM_PlayerStance == 0 && own > 25 * 25 && own < 250 * 250) { float v = (float)SquareRoot0(own); scene.run_speed = scene.run_speed ? scene.run_speed + (v - scene.run_speed) * 0.1f : v; }
-    if (!(GM_PlayerStatus & PLAYER_CAUTION)) c->rot.vy = c->turn.vy = input.heading;
+    if (!(GM_PlayerStatus & PLAYER_CAUTION)) c->rot.vy = c->turn.vy = GV_Time - blow_at < 7 && GV_Time >= blow_at ? blow_way : input.heading;
+    { SnaInitWork *w = Sna(); if (w && Punching() && w->field_9BC_anim_frame == 1) w->field_9BC_anim_frame = 4; }      /* his arm swings back first; yours has done that already */
     static float left[2]; int want[2], before[2] = {c->mov.vx, c->mov.vz};                  /* carry fractions of a millimetre over */
     for (int k = 0; k < 2; k++) { float w = input.step[k] + left[k]; w = w > 330 ? 330 : w < -330 ? -330 : w; want[k] = (int)w; left[k] = w - want[k]; }
 #ifdef VR_TEST_SCENE
     extern int vr_test_old; if (vr_test_old) { c->step.vx = want[0]; c->step.vz = want[1]; GM_ActControl(c); goto moved; }
 #endif
-    { int far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), r = c->r_sphere, level; if (far_ > 210) { want[0] = want[0] * 210 / far_; want[1] = want[1] * 210 / far_; }
+    { int far_ = SquareRoot0(want[0] * want[0] + want[1] * want[1]), r = c->r_sphere, level; if (far_ > (moment || after ? 320 : 210)) { const int most = moment || after ? 320 : 210; want[0] = want[0] * most / far_; want[1] = want[1] * most / far_; }      /* while time is stretched one of its steps covers several of yours */
         SVECTOR to = c->mov; if (want[0] || want[1] || r < 450) Walk(c, want, &to); int dx = to.vx - c->mov.vx, dz = to.vz - c->mov.vz;
         c->mov.vx = to.vx; c->mov.vz = to.vz; c->step.vx = c->step.vz = 0; c->r_sphere = 1; if (!Usual(a)) GM_ActControl(c);      /* height, turning, messages, trigger zones: the game's own */
         c->r_sphere = r; c->step.vx = dx; c->step.vz = dz;
@@ -490,6 +535,18 @@ static int Knock(const float *at, const float *dir, int reach) {                
     printf("[snake] t%d knock\n", GV_Time);
 #endif
     return 1; }
+
+/* Man to man: the Ninja in the laboratory, and the last fight. Who he is and where he stands. */
+void Foe(void) {
+    scene.duel = DUEL_NONE; int n; TARGET *t; if (scene.ride == RIDE_FIGHT) scene.duel = DUEL_LAST; else if (!scene.ride && !strncmp(scene.stage, "s08b", 4)) for (int i = 1; i < 96; i++) { CONTROL *c = GM_WhereList[i]; if (c && c->name == 0x30ba) { scene.duel = DUEL_NINJA; scene.foe[0] = c->mov.vx; scene.foe[1] = c->mov.vy; scene.foe[2] = c->mov.vz; } }
+    if (scene.duel != DUEL_LAST) return; float best = 1e12f; GM_GetTargets(&n, &t); for (int i = 0; i < n; i++) if (t[i].class && t[i].side == ENEMY_SIDE) { float x = t[i].center.vx - scene.player[0], z = t[i].center.vz - scene.player[2], d = x * x + z * z; if (d < best) best = d, scene.foe[0] = t[i].center.vx, scene.foe[1] = t[i].center.vy, scene.foe[2] = t[i].center.vz; }
+    if (best > 1e11f) scene.duel = DUEL_NONE; }
+/* With both fists up before his face a blow does a third of its harm and does not throw him down. */
+int __real_GM_PowerTarget(TARGET *by); int __wrap_GM_PowerTarget(TARGET *by) {
+    TARGET *me = NULL, *t; int n, vital = 0, damage = 0; if (input.guard && scene.duel && Active() && by->side != PLAYER_SIDE && GM_PlayerControl) { GM_GetTargets(&n, &t); for (int i = 0; i < n; i++) if (t[i].side == PLAYER_SIDE && t[i].class & TARGET_POWER && !(t[i].damaged & TARGET_POWER) && &t[i] != by) { int x = t[i].center.vx - GM_PlayerControl->mov.vx, z = t[i].center.vz - GM_PlayerControl->mov.vz; if (x * x + z * z < 500 * 500) me = &t[i], vital = me->vital, damage = me->damage; } }
+    int r = __real_GM_PowerTarget(by);
+    if (me && me->damaged & TARGET_POWER) { int lost = me->damage - damage, spared = lost * 2 / 3; me->damage -= spared; me->vital += spared; if (me->a_mode == 2 || me->a_mode == 4) me->a_mode = 3; me->force.vx /= 3; me->force.vz /= 3; printf("[duel] %d guarded: %d of %d, life %d to %d\n", GV_Time, lost - spared, lost, vital, me->vital); }
+    return r; }
 
 extern int HZD_BindCount(void); extern int N_Binds; extern HZD_BND *Bind; extern int bakudan_count_8009F42C; extern void GM_GetHomingTarget2(MATRIX *, int, int *, int *, int, int, int);
 typedef struct { short field_0, field_2_timer; int field_4; int field_8; } Call; extern Call gRadioIncomingCall_8009E708;
@@ -598,7 +655,7 @@ void __wrap_GV_UpdatePadSystem(void) {
             else if (GM_PlayerStatus & PLAYER_INTRUDE) { if (pushing) b |= PAD_UP; }
             else if (GM_PlayerStatus & PLAYER_CAUTION) dir = -1;                             /* come away from the wall */
             else if (crawl || (GM_PlayerStance == 2 && pushing) || ((GM_PlayerStatus & PLAYER_CB_BOX) && pushing) || (GM_PlayerStance == 0 && input.stance == 0 && input.running && !(GM_PlayerStatus & PLAYER_ATTACK))) { dir = input.heading; GM_PlayerControl->n_touches = 0; }      /* and never stick to it. Going down starts from standing still: at a run he would dive flat on his face */
-            if (input.strike && Settled()) { if (scene.ask & ASK_ACTION) b |= PAD_CIRCLE; else if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= Fist(); }
+            if (input.strike == 2 && scene.duel && GM_Weapon < 0 && Settled()) b |= Fist(); else if (input.strike && Settled()) { if (scene.ask & ASK_ACTION) b |= PAD_CIRCLE; else if (Knock(input.strike_at, input.strike_dir, 160)) {} else if (input.strike == 2 && GM_Weapon < 0) b |= Fist(); }
             else if (Punching() && (input.strike == 2 || queued)) queued = input.strike == 2 ? 10 : queued - 1; else if (queued && Settled() && GM_Weapon < 0) { queued = 0; b |= Fist(); } else if (queued) queued--;
             if ((b & ~before & PAD_CIRCLE) && (scene.ask & ASK_KNOCK) && !(scene.ask & (ASK_ACTION | ASK_GRAB)) && GM_Weapon != WP_C4) { float at[3] = {GM_PlayerControl->mov.vx, GM_PlayerControl->mov.vy, GM_PlayerControl->mov.vz}, d[3] = {rsin(input.heading) / 4096.f, 0, rcos(input.heading) / 4096.f}; if (Knock(at, d, 750)) b &= ~PAD_CIRCLE; } }
         b = PanelTick(&input, b, &touched);
@@ -611,8 +668,9 @@ void __wrap_GV_UpdatePadSystem(void) {
         /* The first two pads move Snake, the other two the lists. While one is open he only keeps up the weapon he had raised. */
         unsigned body = b; if (crawling) { if (!listed) kept = body_before & PAD_SQUARE; body = Another() ? 0 : kept; dir = -1; b = Reeling(b & ~(PAD_START | PAD_SELECT)); } listed = crawling;
         for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = (i & 1) == port; unsigned is = i < 2 ? body : b, had = i < 2 ? body_before : before; p->status = on ? is : 0; p->press = on ? is & ~had : 0; p->release = on ? had & ~is : 0; p->quick = 0; p->dir = on ? dir : -1; }
-        before = b; body_before = body; }
+        Moment((b ^ before) != 0); before = b; body_before = body; }
     else if (input.second_port && GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) for (int i = 0; i < 4; i += 2) { GV_PAD p = GV_PadData[i]; GV_PadData[i] = GV_PadData[i + 1]; GV_PadData[i + 1] = p; }      /* the same on the big screen */
+    if ((moment || after) && (!Active() || GM_GameStatus & (STATE_PADDEMO | STATE_DEMO))) MomentOver();
     /* The Socom, PSG1 and Stinger fire when the button is let go. Lowering them must not.
      * On the big screen the button state arrives a frame or two after the app decides it, so the permission waits for the release. */
     static int may_fire; if (input.fire) may_fire = 5; else if (may_fire) may_fire--;
@@ -624,7 +682,7 @@ void __wrap_GV_UpdatePadSystem(void) {
     { static int gave; if (Active() && !gave++) { for (int i = 0; i < WP_Max; i++) GM_WeaponsMax[i] = GM_Weapons[i] = 40; for (int i = 0; i < IT_Max; i++) if (i < IT_PalKey) GM_Items[i] = 1; } }
 #endif
 #ifdef VR_TRACE                                                             /* test builds: one line per tick, and he cannot die */
-    if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax;
+    if (GM_PlayerControl && GM_Vitality > 0) GM_Vitality = GM_VitalityMax; Weaken();
     if (Active() && GM_Weapon == WP_Socom && input.hand_valid && GM_PlayerControl && GM_PlayerControl->map) {      /* where a bullet would stop, to compare with where the beam ends */
         const float *h = input.hand; float o[3], d[3]; int hit = 0, person = 0; float far_ = 60000; for (int k = 0; k < 3; k++) { o[k] = h[k * 4 + 1] * -60 + h[k * 4 + 2] * 32 + h[k * 4 + 3]; d[k] = -h[k * 4 + 1]; }
         for (float at = 0; at < 60000 && !hit; at += 5000) { SVECTOR a, b, x; float A[3], B[3]; int out = 0; for (int k = 0; k < 3; k++) { A[k] = o[k] + d[k] * at; B[k] = A[k] + d[k] * 5000; if (B[k] > 32000 || B[k] < -32000) out = 1; } if (out) break; setVector(&a, A[0], A[1], A[2]); setVector(&b, B[0], B[1], B[2]);
@@ -632,7 +690,7 @@ void __wrap_GV_UpdatePadSystem(void) {
             if (hit) { float s = 0; short v[3] = {b.vx, b.vy, b.vz}; for (int k = 0; k < 3; k++) s += (v[k] - o[k]) * d[k]; far_ = s; } }
         printf("[beam] %u bullet %d person %d\n", (unsigned)scene.tick + 1, hit ? (int)far_ : -1, person); }
     if (GM_PlayerControl) { extern CONTROL *GM_WhereList[96]; int best = 1 << 30; scene.other[3] = 0; for (int i = 1; i < 96; i++) { CONTROL *o = GM_WhereList[i]; if (!o || o == GM_PlayerControl || !o->map || !o->name || o->height < 400 || o->name == 0x95f2) continue; int x = o->mov.vx - GM_PlayerControl->mov.vx, z = o->mov.vz - GM_PlayerControl->mov.vz, d = x * x / 64 + z * z / 64; if (scene.scope && d < 6000 / 8 * (6000 / 8)) continue; if (d < best) best = d, scene.other[0] = o->mov.vx, scene.other[1] = o->mov.vy, scene.other[2] = o->mov.vz, scene.other[3] = o->name; } }
-    if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
+    if (Active() && GM_PlayerControl && GM_PlayerControl->map) { static MAP *seen; if (seen != GM_PlayerControl->map) { seen = GM_PlayerControl->map; HZD_GRP *g = seen->hzd->grp; for (int i = 0; i < g->n_floors; i++) { HZD_FLR *f = &g->floors[i]; printf("[floor] %d x %d..%d z %d..%d corners %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d\n", i, f->b1.x, f->b2.x, f->b1.z, f->b2.z, f->p1.x, f->p1.z, f->p1.y, f->p2.x, f->p2.z, f->p2.y, f->p3.x, f->p3.z, f->p3.y, f->p4.x, f->p4.z, f->p4.y); } for (int i = 0; i < g->n_walls; i++) { HZD_SEG *q = &g->walls[i]; printf("[wall] %d from %d %d to %d %d low %d %d high %d %d\n", i, q->p1.x, q->p1.z, q->p2.x, q->p2.z, q->p1.y, q->p2.y, q->p1.h, q->p2.h); } HZD_TRG *t = g->triggers; for (int i = 0; i < g->n_triggers; i++, t++) printf("[zone] %d name %x id %d from %d %d %d to %d %d %d\n", i, t->trap.name_id, t->trap.id2, t->trap.b1.x, t->trap.b1.y, t->trap.b1.z, t->trap.b2.x, t->trap.b2.y, t->trap.b2.z); } }
     if (Active() && Sna() && GM_PlayerControl) { SnaInitWork *w = Sna(); CONTROL *c = GM_PlayerControl; printf("[k] %d at %d %d %d turn %d r %d floor %d/%d on %d h %d stance %d ask %d status %x btn %x dir %d fn %x act %d/%d left %d step %d,%d want %d,%d touch %d\n", GV_Time, c->mov.vx, c->mov.vy, c->mov.vz, c->turn.vy, c->r_sphere, c->levels[0], c->levels[1], c->grounded, c->height, GM_PlayerStance, (int)input.stance, GM_PlayerStatus, GV_PadData[0].status, GV_PadData[0].dir, (unsigned)w->field_9B8_fn_anim, w->m_ctrl.info1.action, w->m_ctrl.info1.frame, w->m_ctrl.info1.frames_left, c->step.vx, c->step.vz, (int)input.step[0], (int)input.step[1], c->n_touches); }
 #endif
     if (GM_lpfnPlayerActControl != Drive) other_control = GM_lpfnPlayerActControl;
@@ -645,7 +703,7 @@ void *__wrap_NewBullet(MATRIX *w, int side, int color, int type) {
 #ifdef VR_TRACE                                                             /* test builds: how close does a shot pass the nearest person, and is anything in the way? */
     { float d[3], o[3], l = 0, near_ = 0; for (int k = 0; k < 3; k++) { d[k] = w->m[k][1] / 4096.0f; o[k] = (scene.other[3] ? scene.other[k] : w->t[k]) - (float)w->t[k]; l += d[k] * o[k]; } int way = l < 0 ? -1 : 1; for (int k = 0; k < 3; k++) { float v = o[k] - d[k] * l; near_ += v * v; }
     SVECTOR a = {w->t[0], w->t[1], w->t[2]}, b = scene.other[3] ? (SVECTOR){scene.other[0], scene.other[1], scene.other[2]} : a; int wall = GM_PlayerControl && GM_PlayerControl->map ? HZD_OnlineHazardCheck(GM_PlayerControl->map->hzd, &a, &b, HZD_CHK_ALL, HZD_SEG_NO_PLAYER) : 0;
-    printf("[bullet] side %d type %d from %d %d %d axis %.3f %.3f %.3f: passes %x at %.0f mm, %.1f m on (%d), wall %d\n", side, type, (int)w->t[0], (int)w->t[1], (int)w->t[2], d[0], d[1], d[2], scene.other[3], (double)SquareRoot0((int)near_), l / 1000, way, wall);
+    printf("[bullet] %d side %d type %d from %d %d %d axis %.3f %.3f %.3f: passes %x at %.0f mm, %.1f m on (%d), wall %d\n", GV_Time, side, type, (int)w->t[0], (int)w->t[1], (int)w->t[2], d[0], d[1], d[2], scene.other[3], (double)SquareRoot0((int)near_), l / 1000, way, wall);
     int n; TARGET *t; GM_GetTargets(&n, &t); extern int GM_PlayerMap; for (int i = 0; i < n; i++) if (t[i].class && t[i].side != PLAYER_SIDE) printf("[target] %d class %x side %d map %x (you %x, shown %x) at %d %d %d size %d %d %d vital %d damaged %x\n", i, t[i].class, t[i].side, t[i].map, GM_PlayerMap, DG_CurrentGroupID, t[i].center.vx, t[i].center.vy, t[i].center.vz, t[i].size.vx, t[i].size.vy, t[i].size.vz, t[i].vital, t[i].damaged); }
 #endif
     int gun = GM_Weapon; if (!Active() || scene.ride || !input.hand_valid || side != PLAYER_SIDE || type == 2 || (gun != WP_Socom && gun != WP_Famas)) return __real_NewBullet(w, side, color, type);

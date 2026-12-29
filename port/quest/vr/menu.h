@@ -16,4 +16,4 @@ public:
     void showControls() { help = dirty = true; }
     bool dirty = true;                                         /* needs drawing again */
 private:
-    int row = 0, tapFrames = 0; double pressed = -1, repeat = 0; bool held = false, ate = false, select = true, back = true, help = false, telling = false; std::string told; };
+    int row = 0, top = 0, tapFrames = 0; double pressed = -1, repeat = 0; bool held = false, ate = false, select = true, back = true, help = false, telling = false; std::string told; };

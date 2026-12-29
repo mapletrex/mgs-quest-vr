@@ -88,6 +88,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 3; i++) { strcpy(s, arg[i]); at[i] = LOW(s); s += strlen(s) + 1; }
     if (getenv("TEST_MODE") && image_symbol("vr_test_mode")) *GP(int, image_symbol("vr_test_mode")) = atoi(getenv("TEST_MODE"));
     if (getenv("OLD") && image_symbol("vr_test_old")) *GP(int, image_symbol("vr_test_old")) = 1;
+    if (getenv("WEAK") && image_symbol("vr_test_weak")) *GP(int, image_symbol("vr_test_weak")) = atoi(getenv("WEAK"));      /* nobody has more life than this: to see what comes after a fight */
     if (getenv("TEST_WEAPON")) *GP(int, image_symbol("vr_test_weapon")) = atoi(getenv("TEST_WEAPON"));
     start_ns = host_now_ns();
     const char *entry = getenv("RUN_SYMBOL"); int r = image_call(image_symbol(entry ? entry : "quest_main"), at[0], at[1], at[2], 0);

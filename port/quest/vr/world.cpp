@@ -38,10 +38,10 @@ const vec2 K[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 0), vec2(1
 void main() { int i = gl_VertexID / 6; vec2 q = K[gl_VertexID % 6];
     float x = (float(i) + q.x) / 24.0; vec3 p = vec3((x - 0.5) * u_size.x, (0.5 - q.y) * u_size.y, 0.0); if (u_size.z > 0.0) { float a = p.x / u_size.z; p.x = sin(a) * u_size.z; p.z = u_size.z * (1.0 - cos(a)); }
     v_uv = mix(u_uv.xy, u_uv.zw, vec2(x, q.y)); gl_Position = u_viewProj * u_model * vec4(p, 1.0); })";
-static const char *FS_PANEL = R"(in vec2 v_uv; layout(location=0) out vec4 o; uniform sampler2D u_tex; uniform float u_alpha; uniform int u_opaque; uniform vec2 u_texSize; uniform vec4 u_dial; uniform vec2 u_turn;   /* dial: centre and radius in 320x240 units */
-void main() { vec2 uv = v_uv; float edge = 1.0;
-    if (u_dial.z > 0.0) { vec2 q = uv * vec2(320.0, 240.0) - u_dial.xy; float r = length(q); if (r > u_dial.z) discard; edge = smoothstep(u_dial.z, u_dial.z - 1.5, r); q = vec2(-q.x * u_turn.x - q.y * u_turn.y, q.x * u_turn.y - q.y * u_turn.x); uv = (q + u_dial.xy) / vec2(320.0, 240.0); } if (u_texSize.x > 0.0) { vec2 p = uv * u_texSize, fw = max(fwidth(p), vec2(1e-4)), f = fract(p) - 0.5; p = floor(p) + 0.5 + sign(f) * clamp((abs(f) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 0.5); uv = p / u_texSize; }
-    vec4 c = texture(u_tex, uv); if (u_dial.z > 0.0) { c = vec4(0.01, 0.05, 0.045, 0.8) * (1.0 - c.a) + c; c = mix(vec4(0.1, 0.45, 0.38, 1.0), c, edge); } o = u_opaque != 0 ? vec4(c.rgb, 1.0) : c * u_alpha; })";
+static const char *FS_PANEL = R"(in vec2 v_uv; layout(location=0) out vec4 o; uniform sampler2D u_tex; uniform float u_alpha; uniform int u_opaque; uniform vec2 u_texSize; uniform vec4 u_dial; uniform vec2 u_turn;    /* dial: the size of the picture, unused, the radius within it, ring */
+void main() { vec2 uv = v_uv; float edge = 1.0, rim = 1.0, ahead = 0.0;
+    if (u_dial.z > 0.0) { vec2 q = (uv - 0.5) * u_dial.x; float r = length(q); if (r > u_dial.z) discard; edge = smoothstep(u_dial.z, u_dial.z - 1.5, r); if (u_dial.w > 0.5) { edge = smoothstep(u_dial.z - 1.1, u_dial.z - 1.8, r); rim = smoothstep(u_dial.z, u_dial.z - 0.6, r); float up = q.y + u_dial.z - 2.6; ahead = smoothstep(0.0, 0.5, up) * smoothstep(0.35, -0.35, abs(q.x) - up * 0.62) * smoothstep(5.0, 4.5, up); ahead = max(ahead, smoothstep(1.7, 1.1, r)); } q = vec2(-q.x * u_turn.x - q.y * u_turn.y, q.x * u_turn.y - q.y * u_turn.x); uv = q / u_dial.x + 0.5; } if (u_texSize.x > 0.0) { vec2 p = uv * u_texSize, fw = max(fwidth(p), vec2(1e-4)), f = fract(p) - 0.5; p = floor(p) + 0.5 + sign(f) * clamp((abs(f) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 0.5); uv = p / u_texSize; }
+    vec4 c = texture(u_tex, uv); if (u_dial.z > 0.0) { c = vec4(0.01, 0.05, 0.045, 0.8) * (1.0 - c.a) + c; c = mix(vec4(0.1, 0.45, 0.38, 1.0), c, edge); c = mix(c, vec4(0.75, 1.0, 0.92, 1.0), ahead) * rim; } o = u_opaque != 0 ? vec4(c.rgb, 1.0) : c * u_alpha; })";
 /* The glass of a rifle scope: the magnified view, the game's own crosshair, a dark edge. */
 static const char *FS_LENS = R"(in vec2 v_uv; layout(location=0) out vec4 o; uniform sampler2D u_tex, u_hud; uniform float u_has;
 void main() { float r = length(v_uv); if (r > 1.0) discard; vec3 c = texture(u_tex, vec2(v_uv.x, -v_uv.y) * 0.5 + 0.5).rgb; vec2 p = v_uv * 108.0;
@@ -151,18 +151,29 @@ void World::submit(const VrScene &s, Gpu2D &g, double now) {
         if (!blend && !part.flags && std::min(length(corner(1) - corner(0)), length(corner(2) - corner(0))) > 250) for (int c : {0, 1, 2, 1, 3, 2}) { const float *m = ps[k.v[c].part].m; float x = k.v[c].x, y = k.v[c].y, z = k.v[c].z; f->walls.push_back({(m[0] * x + m[1] * y + m[2] * z + m[3]) * MM, (m[4] * x + m[5] * y + m[6] * z + m[7]) * MM, (m[8] * x + m[9] * y + m[10] * z + m[11]) * MM}); } }
     for (auto &x : f->effects) f->effectLayer.push_back(x.textured ? layerFor(x.tpage, x.clut, x.code & 2, g) : 0);
     GLsync sy = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); glFlush();
-    std::lock_guard<std::mutex> l(lock); if (fence) glDeleteSync(fence); fence = sy; pending = f; }
+    for (int i = 0; i < (int)f->effects.size(); i++) f->effectIndex.emplace(f->effects[i].object, i);
+    std::lock_guard<std::mutex> l(lock); if (fence) glDeleteSync(fence); fence = sy; f->still = s.still && !(pending && !pending->still); pending = f; }      /* the world moved in a tick nobody drew: it still has to be shown moving */
 
+/* Snow, sparks, smoke and bullets between two ticks, like the models. What has jumped is a new one in an old place, and stays where it is. */
+static void glide(VrEffect &e, const VrEffect &b, float t) {
+    if (b.textured != e.textured || b.on_hand || (b.half_width > 0) != (e.half_width > 0) || (b.size[0] != 0) != (e.size[0] != 0)) return; const int n = e.half_width > 0 ? 2 : e.size[0] != 0 ? 1 : 4; float far_ = 0; V3 d[4];
+    for (int k = 0; k < n; k++) { d[k] = V3{e.p[k][0] - b.p[k][0], e.p[k][1] - b.p[k][1], e.p[k][2] - b.p[k][2]}; far_ = std::max(far_, length(d[k])); }
+    if (far_ > 600) { if (e.half_width <= 0 || far_ > 6000) return; V3 along = normalize(V3{e.p[1][0] - e.p[0][0], e.p[1][1] - e.p[0][1], e.p[1][2] - e.p[0][2]}); for (int k = 0; k < 2; k++) if (std::fabs(dot(d[k], along)) < length(d[k]) * 0.97f) return; }      /* a shot flies along its own line */
+    for (int k = 0; k < 4; k++) { if (k < n) for (int c = 0; c < 3; c++) e.p[k][c] = b.p[k][c] + (e.p[k][c] - b.p[k][c]) * t; for (int c = 0; c < 3; c++) e.rgb[k][c] = (uint8_t)(b.rgb[k][c] + (e.rgb[k][c] - b.rgb[k][c]) * t + 0.5f); }
+    for (int k = 0; k < 2; k++) { e.size[k] = b.size[k] + (e.size[k] - b.size[k]) * t; e.offset[k] = b.offset[k] + (e.offset[k] - b.offset[k]) * t; } }
 bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDrive &drive) {
     { std::lock_guard<std::mutex> l(lock); if (fence) { glWaitSync(fence, 0, GL_TIMEOUT_IGNORED); }
-      if (pending) { previous = current; current = pending; pending = nullptr; if (previous && (previous->head.flags & VR_FIRST_PERSON) != (current->head.flags & VR_FIRST_PERSON)) previous = nullptr; } }
+      if (pending) { if (current) { double d = pending->time - current->time; if (d > 0.012 && d < 0.1) tickStep += (d - tickStep) * 0.1; } const double step = std::max(1, pending->head.ahead) * tickStep;
+        /* Every tick a step: blend from the last one over about the time it took. In slow motion one step has to last until the next, and the ticks between only shorten what is left of it. */
+        if (pending->still && current) { pending->done = blendAt(pending->time); pending->span = step; } else { pending->done = 0; pending->span = pending->head.ahead > 1 ? step : current ? clampf(float(pending->time - current->time), 0.012f, 0.1f) : 0.0333; previous = current; }
+        current = pending; pending = nullptr; if (previous && (previous->head.flags & VR_FIRST_PERSON) != (current->head.flags & VR_FIRST_PERSON)) previous = nullptr; } }
     if (!current) return false;
     Frame &c = *current; float dt = clampf(float(now - lastBegin), 0, 0.1f); lastBegin = now; clockTime = (float)std::fmod(now, 1000.0);
         if (uploaded != current) { uploaded = current; glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo); glBufferData(GL_ARRAY_BUFFER, c.verts.size() * sizeof(GVert), c.verts.data(), GL_STREAM_DRAW);
         nOpaque = (int)c.opaque.size(); nTwoSided = (int)c.opaqueTwoSided.size(); nBlended = (int)c.blended.size();
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, (nOpaque + nTwoSided + nBlended) * 4, nullptr, GL_STREAM_DRAW); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, nOpaque * 4, c.opaque.data()); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, nOpaque * 4, nTwoSided * 4, c.opaqueTwoSided.data()); glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, (nOpaque + nTwoSided) * 4, nBlended * 4, c.blended.data()); }
     /* Blend each piece between the last two ticks. Jumps (doors, teleports, new objects) are not blended. */
-    float t = 1; if (previous) { double span = clampf(float(c.time - previous->time), 0.012f, 0.1f); t = clampf(float((now - c.time) / span), 0, 1); }
+    const float t = blendAt(now);
     int n = std::min<int>((int)c.parts.size(), 4096);
     for (int i = 0; i < n; i++) { const VrPart &p = c.parts[i]; float *o = &matrices[(i / 256 * 1024 + i % 256 * 4) * 4]; const float *a = p.m; float m[12];
         if (held && p.flags & PART_RIGHT_HAND) a = held;         /* what you hold follows your hand at full headset speed */
@@ -185,7 +196,8 @@ bool World::begin(double now, const float *held, V3 head, V3 fwd, const BodyDriv
     for (int i = 0; i < (int)c.effects.size(); i++) { V3 p{c.effects[i].p[0][0] * MM, c.effects[i].p[0][1] * MM, c.effects[i].p[0][2] * MM}; order.push_back({length(p - head), i}); }
     std::sort(order.begin(), order.end(), [](const Item &a, const Item &b) { return a.d > b.d; });
     float follow[12]; if (held) { const float *h = c.head.hand; for (int r = 0; r < 3; r++) { for (int k = 0; k < 3; k++) follow[r * 4 + k] = held[r * 4] * h[k * 4] + held[r * 4 + 1] * h[k * 4 + 1] + held[r * 4 + 2] * h[k * 4 + 2]; follow[r * 4 + 3] = held[r * 4 + 3] - (follow[r * 4] * h[3] + follow[r * 4 + 1] * h[7] + follow[r * 4 + 2] * h[11]); } }
-    for (auto &it : order) { const VrEffect &e = c.effects[it.i]; V3 p[4]; for (int k = 0; k < 4; k++) { const float *q = e.p[k]; p[k] = {q[0] * MM, q[1] * MM, q[2] * MM};
+    for (auto &it : order) { VrEffect e = c.effects[it.i]; V3 p[4]; if (previous && t < 1 && !e.on_hand) { auto was = previous->effectIndex.find(e.object); if (was != previous->effectIndex.end()) glide(e, previous->effects[was->second], t); }
+        for (int k = 0; k < 4; k++) { const float *q = e.p[k]; p[k] = {q[0] * MM, q[1] * MM, q[2] * MM};
             if (held && e.on_hand) p[k] = {(follow[0] * q[0] + follow[1] * q[1] + follow[2] * q[2] + follow[3]) * MM, (follow[4] * q[0] + follow[5] * q[1] + follow[6] * q[2] + follow[7]) * MM, (follow[8] * q[0] + follow[9] * q[1] + follow[10] * q[2] + follow[11]) * MM}; }
         if (c.head.flags & VR_RIDE && e.half_width <= 0 && e.size[0] == 0) { bool close = false; for (auto &q : p) if (length(q - head) < 0.3f) close = true; V3 mid = (p[0] + p[1] + p[2] + p[3]) * 0.25f; if (close || length(mid - head) < 0.25f) continue; }      /* the rope right in front of your nose */
         if (e.half_width > 0) { V3 along = normalize(p[1] - p[0]), side = normalize(cross(along, head - (p[0] + p[1]) * 0.5f)) * (std::max(e.half_width * MM, it.d * 0.0007f)); V3 a = p[0], b = p[1]; p[0] = a - side; p[1] = b - side; p[2] = a + side; p[3] = b + side; }
@@ -219,7 +231,7 @@ void World::drawController(const EyeView &v, const M4 &model, float trigger, boo
     glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glBindVertexArray(padVao); glDrawArrays(GL_TRIANGLES, 0, padCount); glBindVertexArray(0); }
 void World::drawPanel(const EyeView &v, const M4 &model, const Panel &p) {
     M4 vp = v.proj * v.view; glUseProgram(panelProg); glUniformMatrix4fv(uloc(panelProg, "u_viewProj"), 1, GL_FALSE, vp.m); glUniformMatrix4fv(uloc(panelProg, "u_model"), 1, GL_FALSE, model.m);
-    glUniform4f(uloc(panelProg, "u_uv"), p.u0, p.v0, p.u1, p.v1); glUniform3f(uloc(panelProg, "u_size"), p.w, p.h, p.curve); glUniform1f(uloc(panelProg, "u_alpha"), p.alpha); glUniform1i(uloc(panelProg, "u_opaque"), p.opaque); glUniform2f(uloc(panelProg, "u_texSize"), p.sharpW, p.sharpH); glUniform1i(uloc(panelProg, "u_tex"), 0); glUniform4f(uloc(panelProg, "u_dial"), p.dialX, p.dialY, p.dialR, 0); glUniform2f(uloc(panelProg, "u_turn"), std::cos(p.turn), std::sin(p.turn));
+    glUniform4f(uloc(panelProg, "u_uv"), p.u0, p.v0, p.u1, p.v1); glUniform3f(uloc(panelProg, "u_size"), p.w, p.h, p.curve); glUniform1f(uloc(panelProg, "u_alpha"), p.alpha); glUniform1i(uloc(panelProg, "u_opaque"), p.opaque); glUniform2f(uloc(panelProg, "u_texSize"), p.sharpW, p.sharpH); glUniform1i(uloc(panelProg, "u_tex"), 0); glUniform4f(uloc(panelProg, "u_dial"), p.dialN, 0.f, p.dialR, p.ring); glUniform2f(uloc(panelProg, "u_turn"), std::cos(p.turn), std::sin(p.turn));
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, p.tex); glDisable(GL_CULL_FACE); if (p.opaque) { glEnable(GL_DEPTH_TEST); glDisable(GL_BLEND); } else { if (p.onTop) glDisable(GL_DEPTH_TEST); else glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
     glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLES, 0, 144); glBindVertexArray(0); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); }
 void World::drawLens(const EyeView &v, const M4 &model, GLuint scene, GLuint hud, float radius, bool onTop, bool calling) {

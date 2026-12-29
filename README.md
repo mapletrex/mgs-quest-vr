@@ -9,7 +9,7 @@ the game reads past the ends of its tables, and the arm64 build had put them in 
 played by a scripted player on the real first level. For 0.8 that player started 130 points of the story, from the dock to the credits, with the
 story set as it is at that point, and walked, fought and used the gear there. For 0.8.1 the second half was repeated with the second disc in
 (some of its scenes are only there), and the same player fought every boss with the VR weapons or his fists until their life went down.
-For 0.8.2, after first word from a real headset, taking weapons and magazines asks for far less precision, the pistol's laser is always on and visible at any distance, and the Codec lists everybody.
+For 0.8.2, after first word from a real headset, taking weapons and magazines asks for far less precision, the pistol's laser is always on and visible at any distance, and the Codec lists everybody. For 0.8.3 the radar moved from the arm to the corner of the view, and picking gear happens in slow motion.
 
 No game code or data is stored here or in the releases. The app shell published by CI cannot play anything by itself.
 
@@ -37,7 +37,8 @@ longer steer. Its walls, guards' hearing and running speed still count.
 - **By hand:** crouch, lie down, lean and step for real; punch (the third in a row knocks him down); rap on walls; swing to throw. The FAMAS steadies with your second hand.
 - **Your arms are the game's own model**, read from your disc, with each palm on the middle of yours and the elbows worked out from there. The body is under you too (optional).
 - **Labels** beside each controller say what every button does at that moment, a prompt says what you can do where you stand, and a short walkthrough teaches the basics. All of it can be switched off.
-- **Radar** on the back of the forearm; its map lines up with the world.
+- **Radar** in the top right corner of your view, as a round dial that turns with you: up is where you look. Left corner, wrist, the floating display and its size are in the options.
+- **Slow motion:** while the weapon or item list is open the world crawls on at a tenth of its speed, smoothly, instead of standing still, and sounds as if from the next room. The radar stays. An option brings the full stop back.
 - **Big screen** for movies, cutscenes, Codec, the Nikita's missile, binoculars and camera (they follow your head).
 - **Controllers** on the menu screens look like yours, with the name of every button on it.
 - **Walking: Original** in the options lets the old game move him instead. **Problem report** shows what went wrong lately.

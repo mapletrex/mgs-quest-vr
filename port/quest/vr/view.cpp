@@ -6,6 +6,10 @@ static Quat fromAxes(V3 x, V3 y, V3 z) { float w = std::sqrt(std::max(0.f, 1 + x
 static Pose watchPose(const RigFrame &f, const Body &b, int h, float thick) {
     V3 arm = normalize(b.elbow[h] - b.wrist[h]), back = V3{f.bone[h].m[0], f.bone[h].m[4], f.bone[h].m[8]} * (h ? -1.f : 1.f); back = normalize(back - arm * dot(back, arm)); V3 x = arm * (h ? 1.f : -1.f);
     Pose w{fromAxes(x, cross(back, x), back), (b.wrist[h] + arm * 62 + back * (thick * 1.3f + 8)) * 0.001f}; return inverse(f.worldFromStage) * w; }
+/* In the corner of your eye, moving with your head as if it were painted on a visor: far enough in for both eyes to see all of it, and at the distance of the
+ * rest of the display. */
+static Pose visorPose(const Pose &head, bool left) {
+    const float side = (left ? -1 : 1) * 0.50f, up = 0.32f; V3 d{std::sin(side) * std::cos(up), std::sin(up), -std::cos(side) * std::cos(up)}, z = d * -1, x = normalize(cross(V3{0, 1, 0}, z)); return head * Pose{fromAxes(x, cross(z, x), z), d * 1.5f}; }
 static Pose levelPose(const Pose &head, float distance, float drop) {      /* upright, in front of you, facing you */
     float a = headingOf(rotate(head.q, {0, 0, -1})); V3 d{std::sin(a), 0, std::cos(a)}; return {yawQuat(a + 3.14159265f), head.p + d * distance + V3{0, -drop, 0}}; }
 void Viewer::initText() { for (auto &l : label) l.init(640, 352); prompt.init(1200, 176);
@@ -36,6 +40,7 @@ void Viewer::begin(double now, const Tracked &tracked) {
     bool first = firstPerson(); if (first != wasFirst) { change = 1; placed = false; wasFirst = first; }
     lensNear = 0; if (first && f.sight == SCOPE_RIFLE) { lens(); const float *b = f.bone[rig->main()].m; V3 at = V3{b[1] * 76 + b[2] * 137 + b[3], b[5] * 76 + b[6] * 137 + b[7], b[9] * 76 + b[10] * 137 + b[11]} * 0.001f, back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}), to = head - at; float d = length(to);
         float close = clampf((0.36f - d) / 0.14f, 0, 1) * clampf((dot(to, back) / std::max(d, 0.01f) - 0.70f) / 0.2f, 0, 1); lensNear = close * close * (3 - 2 * close); lensAt = {fromAxes(cross(up, back), up, back), at}; }
+    slowness += ((f.slow ? 1.f : 0.f) - slowness) * clampf(dt / 0.09f, 0, 1);
     change = std::max(0.f, change - dt / 0.35f);                            /* short dip to black when switching views */
     if (!placed && t.headValid) { theatre = levelPose(t.head, 3.2f, 0.05f); panel = levelPose(t.head, 1.6f, 0.12f); placed = true; }
     /* Binoculars and camera sit on your eyes: their picture moves with your head. */
@@ -77,22 +82,22 @@ void Viewer::eye(const Pose &e, const Fov &fov) {
         }
     if (!first) for (int i = 0; i < 2; i++) if (t.handValid[i]) { drawPad(stage, i); drawTags(stage, i); }      /* in first person your hands are part of the world */
     if (first && haveHud && hud.on) {
+        if (slowness > 0.01f) { world->drawTint(4, 0, 0, 0, 0.22f * slowness); world->drawVignette(stage, 0.55f * slowness); }      /* time crawls: the world steps back behind the list */
         bool menus = f.weaponsOpen || f.itemsOpen; int o = 1 - m; Panel p; p.tex = hud.tex; p.onTop = true; p.alpha = menus ? 1 : 0.92f; p.curve = 2.0f;
         float W = 1.36f, H = W * 0.75f; Pose panel = this->panel; const bool rifle = f.sight == SCOPE_RIFLE && !menus;
         if (f.sight == SCOPE_LAUNCHER && !menus) {              /* the launcher's sight hangs far out where it points, true to scale: its marks lie on what you really see */
             const float *b = f.bone[m].m, D = 30; V3 back = normalize(V3{b[1], b[5], b[9]}), up = normalize(V3{b[2], b[6], b[10]}); Pose at{fromAxes(cross(up, back), up, back), f.worldFromStage * t.head.p - back * D}; panel = inverse(f.worldFromStage) * at; W = D; H = D * 0.75f * 64 / 58; }
         auto part = [&](float x0, float y0, float x1, float y1) { Panel q = p; q.u0 = x0 / 320; q.u1 = x1 / 320; q.v0 = y0 / 240; q.v1 = y1 / 240; q.w = W * (q.u1 - q.u0); q.h = H * (q.v1 - q.v0); q.curve = 0; Pose at = panel * Pose{{}, {((q.u0 + q.u1) / 2 - 0.5f) * W, (0.5f - (q.v0 + q.v1) / 2) * H, 0}}; world->drawPanel(stage, toMat(at), q); };
-        bool wrist = rig->settings.wristRadar && t.handValid[o] && !menus;
+        const int place = rig->settings.radarAt; const bool wrist = place == RADAR_WRIST;
         if (f.ride == RIDE_TABLE) { part(0, 0, 170, 60); part(0, 60, 320, 240); }      /* not the PlayStation buttons in the corner: your labels say it with yours */
         else if (rifle) { if (lensNear < 0.2f) part(256, 194, 310, 234); if (f.hurt) part(30, 22, 170, 40); }      /* the rest is in the scope */
-        else if (wrist) {                                  /* the radar moves to your wrist, like a watch */
-            part(0, 0, RX - RW, RY + RH); part(RX + RW, 0, 320, RY + RH); part(RX - RW, 0, RX + RW, RY - RH); part(0, RY + RH, 320, 240); }
         else part(0, 0, 320, 240);
-        if (wrist && f.ride != RIDE_TABLE && f.flags & VR_RADAR_ON) { Panel r = p; r.curve = 0; r.onTop = false; bool map = f.flags & VR_RADAR_MAP; float hw = map ? 34 : RW, hh = map ? 34 : RH;
-                r.u0 = (RX - hw) / 320; r.u1 = (RX + hw) / 320; r.v0 = (RY - hh) / 240; r.v1 = (RY + hh) / 240; r.w = 0.0011f * 2 * hw; r.h = 0.0011f * 2 * hh;
-                Pose at = watchPose(f, world->body, o, clampf(f.thick, 30, 75));
-                if (map) { Quat q = f.worldFromStage.q * at.q; V3 d = flatten(rotate(q, {0, 1, 0})) + flatten(rotate(q, {0, 0, -1})); r.dialX = RX; r.dialY = RY; r.dialR = 34; r.turn = headingOf(d); }   /* the map lines up with the real directions around you */
-                world->drawPanel(stage, toMat(at), r); } }
+        if (hud.radarKind && place != RADAR_PANEL && f.ride != RIDE_TABLE && lensNear < 0.2f && (!wrist || t.handValid[o])) {      /* the radar has a picture and a place of its own */
+            const bool map = hud.radarKind == 2; const float R = Gpu2D::RADAR_R, hw = map ? 34 : 35.5f, hh = map ? 34 : 27.5f, mm = wrist ? 0.0011f : 0.0045f * (rig->settings.radarSize == 0 ? 0.8f : rig->settings.radarSize == 1 ? 1.f : 1.25f);
+            Panel r; r.tex = hud.radar; r.alpha = p.alpha; r.onTop = !wrist; r.u0 = 0.5f - hw / R / 2; r.u1 = 0.5f + hw / R / 2; r.v0 = 0.5f - hh / R / 2; r.v1 = 0.5f + hh / R / 2; r.w = mm * 2 * hw; r.h = mm * 2 * hh;
+            Pose at = wrist ? watchPose(f, world->body, o, clampf(f.thick, 30, 75)) : visorPose(t.head, place == RADAR_LEFT);
+            if (map) { Quat q = f.worldFromStage.q * at.q; V3 d = flatten(rotate(q, {0, 1, 0})) + flatten(rotate(q, {0, 0, -1})); r.dialR = 34; r.dialN = 2 * R; r.ring = !wrist; r.turn = headingOf(d); }   /* the map lines up with the real directions around you */
+            world->drawPanel(stage, toMat(at), r); } }
     uint32_t fade = gpu->fade.load(); if (first && fade) world->drawTint((int)(fade >> 24) - 1, (fade >> 16 & 255) / 255.f, (fade >> 8 & 255) / 255.f, (fade & 255) / 255.f, 1);
     if (first && vignette && f.motion > 0.02f) world->drawVignette(stage, f.motion * 0.75f);
     float d = std::max(dark, change); if (d > 0.01f) world->drawTint(4, 0, 0, 0, d); 

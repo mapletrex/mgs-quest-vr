@@ -55,7 +55,8 @@ void Gpu2D::init() {
     copy = makeTexture(W, H, GL_RGBA8, GL_NEAREST); copyFbo = makeTarget(copy); glClear(GL_COLOR_BUFFER_BIT);
     hudWork = makeTexture(HUD_W, HUD_H, GL_RGBA8, GL_LINEAR); hudFbo = makeTarget(hudWork); glClear(GL_COLOR_BUFFER_BIT); glGenFramebuffers(1, &tmpFbo);
     for (auto &p : screen.p) p.tex = makeTexture(640, 480, GL_RGBA8, GL_LINEAR);
-    for (auto &p : hud.p) p.tex = makeTexture(HUD_W, HUD_H, GL_RGBA8, GL_LINEAR);
+    for (auto &p : hud.p) p.tex = makeTexture(HUD_W, HUD_H, GL_RGBA8, GL_LINEAR), p.radar = makeTexture(RADAR_N, RADAR_N, GL_RGBA8, GL_LINEAR);
+    radarWork = makeTexture(RADAR_N, RADAR_N, GL_RGBA8, GL_LINEAR); radarFbo = makeTarget(radarWork); glClear(GL_COLOR_BUFFER_BIT);
     /* Headset GPUs can read the pixel they are about to replace. Without that, a copy of video memory is kept up to date instead. */
     const char *ext = (const char *)glGetString(GL_EXTENSIONS); fetch = ext && strstr(ext, "GL_EXT_shader_framebuffer_fetch") && !getenv("VR_NO_FETCH");
     if (fetch) { prog = makeProgram(VS, std::string("#define OUT inout\n#define DEST o_color\n") + FS_COMMON + FS_VRAM, "#extension GL_EXT_shader_framebuffer_fetch : require\n", true); fetch = prog != 0; }
@@ -119,7 +120,9 @@ void Gpu2D::draw(const uint8_t *p, unsigned size) {
     if (h.vertices == 4 && (v[0].tpage & 0x8000) && v[0].a < 192) { int x0 = 9999, y0 = 9999, x1 = -9999, y1 = -9999; for (int i = 0; i < 4; i++) { x0 = std::min<int>(x0, v[i].x); x1 = std::max<int>(x1, v[i].x); y0 = std::min<int>(y0, v[i].y); y1 = std::max<int>(y1, v[i].y); }
         if (x1 - x0 >= 300 && y1 - y0 >= 200) { fadeNow = (uint32_t)((v[0].tpage >> 5 & 3) + 1) << 24 | v[0].r << 16 | v[0].g << 8 | v[0].b; glDisable(GL_SCISSOR_TEST); return; }
         if (x0 <= 0 && x1 >= 320 && y1 - y0 <= 60 && (y0 <= 0 || y1 >= 224) && layer == 0) bars = true; }        /* the black bars above and below a scene: they belong to the big screen */
-    if ((layer == 0 && !bars) || layer == 5) { glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glViewport(0, 0, HUD_W, HUD_H); glScissor(std::max(0.f, h.clip[0] - base) * HUD_SCALE, h.clip[1] * HUD_SCALE, h.clip[2] * HUD_SCALE, h.clip[3] * HUD_SCALE);
+    if (inRadar && layer == 0) { const int k = RADAR_SCALE, x0 = RADAR_X - RADAR_R, y0 = RADAR_Y - RADAR_R; glBindFramebuffer(GL_FRAMEBUFFER, radarFbo); glViewport(-x0 * k, -y0 * k, 320 * k, 240 * k); glScissor(((int)h.clip[0] - (int)base - x0) * k, ((int)h.clip[1] - y0) * k, h.clip[2] * k, h.clip[3] * k);
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); run(hudProg, base, 0, 320, 240); glDisable(GL_BLEND); hudDrawn = true; }
+    else if ((layer == 0 && !bars) || layer == 5) { glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glViewport(0, 0, HUD_W, HUD_H); glScissor(std::max(0.f, h.clip[0] - base) * HUD_SCALE, h.clip[1] * HUD_SCALE, h.clip[2] * HUD_SCALE, h.clip[3] * HUD_SCALE);
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); run(hudProg, base, 0, 320, 240); glDisable(GL_BLEND); hudDrawn = true; }
     glDisable(GL_SCISSOR_TEST); }
 bool Gpu2D::latest(Ring &r, std::atomic<int> &n, Picture &out) { std::lock_guard<std::mutex> g(lock); int i = n.load(); if (i < 0) return false; if (r.p[i].fence) { glWaitSync(r.p[i].fence, 0, GL_TIMEOUT_IGNORED); } out = r.p[i]; return true; }
@@ -129,7 +132,7 @@ void Gpu2D::frame(const uint32_t *f) {
     auto publish = [&](Ring &r, std::atomic<int> &n, auto fill) { int i = r.next; { std::lock_guard<std::mutex> g(lock); if (r.p[i].fence) glDeleteSync(r.p[i].fence); r.p[i].fence = nullptr; }
         fill(r.p[i]); GLsync s = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); glFlush(); std::lock_guard<std::mutex> g(lock); r.p[i].fence = s; n = i; r.next = (i + 1) % 3; };
     if (!skipWorld) publish(screen, screenNew, [&](Picture &p) { p.w = w; p.h = h; p.on = f[0] != 0; p.shape = f[5] && f[6] ? clampShape((float)f[6] / f[5]) : 0.75f; if (w > 0 && h > 0 && f[1] + w <= (unsigned)W && f[2] + h <= (unsigned)H) glCopyImageSubData(vram, GL_TEXTURE_2D, 0, f[1], f[2], 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1); });
-    if (hudDrawn) { publish(hud, hudNew, [&](Picture &p) { p.w = HUD_W; p.h = HUD_H; p.on = true; glCopyImageSubData(hudWork, GL_TEXTURE_2D, 0, 0, 0, 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, HUD_W, HUD_H, 1); }); hudDrawn = false; } }
+    if (hudDrawn) { publish(hud, hudNew, [&](Picture &p) { p.w = HUD_W; p.h = HUD_H; p.on = true; p.radarKind = radarKind; if (radarKind) glCopyImageSubData(radarWork, GL_TEXTURE_2D, 0, 0, 0, 0, p.radar, GL_TEXTURE_2D, 0, 0, 0, 0, RADAR_N, RADAR_N, 1); glCopyImageSubData(hudWork, GL_TEXTURE_2D, 0, 0, 0, 0, p.tex, GL_TEXTURE_2D, 0, 0, 0, 0, HUD_W, HUD_H, 1); }); hudDrawn = false; } }
 void Gpu2D::commands(const void *data, unsigned size) {
     const uint8_t *p = (const uint8_t *)data, *end = p + size;
     while (p + 8 <= end) { uint32_t n, op; memcpy(&n, p, 4); memcpy(&op, p + 4, 4); p += 8; if (n > (size_t)(end - p)) { vrLog("truncated command %u", op); return; }
@@ -142,7 +145,8 @@ void Gpu2D::commands(const void *data, unsigned size) {
             if (a[0] >= 768 && a[1] >= 196 && a[0] + w <= 1024 && a[1] + h <= 256) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { uint16_t c = shadow[a[1] + j][a[0] + i]; uint8_t *o = &replies[at + (j * w + i) * 4]; o[0] = (c & 31) << 3; o[1] = (c >> 5 & 31) << 3; o[2] = (c >> 10 & 31) << 3; o[3] = c & 0x8000 ? 255 : 0; } break; }      /* palettes: nothing is ever drawn there, so no need to wait for the graphics chip */ glBindFramebuffer(GL_FRAMEBUFFER, vramFbo); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(a[0], a[1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, &replies[at]); break; }
         case 7: frame((const uint32_t *)a); break;
         case 8: clear(a); break;
-        case 100: layer = a[0]; if (layer == 1) { fade = fadeNow; fadeNow = 0; glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); hudDrawn = true; } break;
+        case 100: layer = a[0]; if (layer == 1) { fade = fadeNow; fadeNow = 0; radarKind = 0; inRadar = false; glBindFramebuffer(GL_FRAMEBUFFER, hudFbo); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); hudDrawn = true; } break;
+        case 101: inRadar = !(a[0] & 0x20); if (inRadar) { radarKind = a[0] & 0x40 ? 2 : 1; glBindFramebuffer(GL_FRAMEBUFFER, radarFbo); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); } break;
         default: break; }
         p += n; } }
 unsigned Gpu2D::reply(unsigned op, void *out, unsigned size, unsigned buttons) {

@@ -149,7 +149,7 @@ static void CapturePrim(DG_PRIM *p, int which) {
         case DG_PRIM_LINE_F3: case DG_PRIM_LINE_F4: case DG_PRIM_LINE_G3: case DG_PRIM_LINE_G4:
             for (int c = 0; c + 1 < n && scene.n_effects < MAX_EFFECTS; c++) { VrEffect *x = &effects[scene.n_effects++], keep = *e;
                 if (c == 0) effects[MAX_EFFECTS] = keep; else keep = effects[MAX_EFFECTS];
-                *x = keep; memcpy(x->p[0], keep.p[c], 12); memcpy(x->p[1], keep.p[c + 1], 12); x->half_width = 2; }
+                *x = keep; x->object ^= (uint32_t)(c + 1) << 28; memcpy(x->p[0], keep.p[c], 12); memcpy(x->p[1], keep.p[c + 1], 12); x->half_width = 2; }
             continue;
         case DG_PRIM_LINE_FT2: case DG_PRIM_LINE_GT2: case DG_PRIM_POLY_FT4: case DG_PRIM_POLY_GT4: {
             const u_char *uv = type == DG_PRIM_POLY_GT4 || type == DG_PRIM_LINE_GT2 ? &g->u0 : &f->u0; int st = uv == &g->u0 && (type == DG_PRIM_POLY_GT4 || type == DG_PRIM_LINE_GT2) ? 12 : 8;
@@ -224,6 +224,31 @@ static int FirstPersonAllowed(void) {
 static int Foot(CONTROL *c) {
     int own = c->mov.vy - (sna_800ABBA0 ? c->height : GM_PlayerBody->height); if (!OrdinarySnake() || !sna_800ABBA0 || c->r_sphere <= 0 || c->levels[0] < -30000) return own;
     return (c->grounded & 1) || (own - c->levels[0] < 350 && own - c->levels[0] > -350) ? c->levels[0] : own; }
+/* Picking a weapon or an item. The game stops dead for that; here the world crawls on at a tenth of its speed. While its list is open it still stands still in most
+ * ticks, but every so often one passes as if there were no list, and the app stretches that one step over the time until the next. The gap is a prime number,
+ * so that things the game does every second, fourth or thirtieth tick keep their share. */
+static MenuWork *menus; static int crawling, passes, to_go, gaps_done, reeling;
+static int ListOpen(void) { return menus && (menus->field_2A_state == MENU_LEFT_OPEN || menus->field_2A_state == MENU_RIGHT_OPEN); }
+void __real_menu_jimaku_act(MenuWork *work, u_long *ot); void __wrap_menu_jimaku_act(MenuWork *work, u_long *ot) { menus = work; __real_menu_jimaku_act(work, ot); }
+static int Active(void);
+/* Something happened that the game never expected with a list open: a door to the next area, a scene, he goes down. Take what is picked and close it at once. */
+extern void menu_item_close(MenuWork *); extern void menu_weapon_update_helper2_helper2_8003E3B0(MenuWork *);
+static int Interrupted(void) {
+    return GM_LoadRequest || GM_LoadComplete <= 0 || GM_GameStatus & (STATE_DEMO | STATE_PADDEMO | STATE_PADRELEASE | STATE_GAME_OVER | STATE_MENU_DISABLE | STATE_TAKING_PHOTO) || GM_PlayerStatus & (PLAYER_PAD_OFF | PLAYER_MENU_DISABLE) || reeling > 60 || GM_Vitality <= 0 || GM_GameOverTimer || GV_PauseLevel & ~GV_PAUSE_MENU || !GM_PlayerBody; }
+/* Hit while he picks: he cannot change what he holds until he has his balance back. The list waits for that, and time runs on meanwhile. */
+static unsigned Reeling(unsigned b) { int right = menus->field_2A_state == MENU_RIGHT_OPEN; unsigned key = right ? PAD_R2 : PAD_L2; if (b & key || !(GM_PlayerStatus & (right ? PLAYER_WEAPON_DISABLE : PLAYER_ITEM_DISABLE))) { reeling = 0; return b; } reeling++; return b | key; }
+/* The list is closing on another weapon than the one in his hand: what was held for the old one must not set off the new one. */
+static int Another(void) { Menu_Inventory *m = &menus->field_1F0_menu_weapon; Menu_Item_Unknown *l = m->field_C_alloc; return menus->field_2A_state == MENU_RIGHT_OPEN && m->field_10_state == 3 && l && l->field_20_array[l->field_0_main.field_4_selected_idx].field_0_id != GM_Weapon; }
+void __real_GV_ExecActorSystem(void);
+void __wrap_GV_ExecActorSystem(void) {
+    static const unsigned char gap[] = {2, 3, 5, 8, 11}; crawling = ListOpen() && input.enabled && input.slow && Active() && GV_PauseLevel == GV_PAUSE_MENU; passes = 0;
+    if (crawling) { int closing = (menus->field_2A_state == MENU_RIGHT_OPEN ? menus->field_1F0_menu_weapon : menus->field_1DC_menu_item).field_10_state == 3; if (reeling) closing = 1; if (closing && to_go > 2) to_go = 2;
+        if (--to_go <= 0) { passes = 1; to_go = closing ? 1 : gap[gaps_done]; if (gaps_done < 4) gaps_done++; GV_PauseLevel = 0; } }
+    else to_go = gaps_done = reeling = 0;
+    __real_GV_ExecActorSystem();
+    if (passes && ListOpen()) GV_PauseLevel |= GV_PAUSE_MENU;
+    if (crawling && ListOpen() && Interrupted()) { int right = menus->field_2A_state == MENU_RIGHT_OPEN; printf("[vr] list closed: status %x game %x\n", GM_PlayerStatus, GM_GameStatus); menus->field_2A_state = MENU_CLOSED; GV_PauseLevel &= ~GV_PAUSE_MENU; if (right) menu_weapon_update_helper2_helper2_8003E3B0(menus); else menu_item_close(menus); }
+    passes = 0; }
 static unsigned touched; static int radar_flags, codec_open, card_open, list_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
 /* Walls you cannot see (panes, the far side of rooms no camera ever showed) stop bullets too, so the beam has to know about them. */
@@ -247,7 +272,7 @@ static void Capture(int which) {
         int st = GM_PlayerStatus, stance = GM_PlayerStance;
         scene.flags |= VR_PLAYER | (fp ? VR_FIRST_PERSON : 0) | (GM_AlertMode >= ALERT_ACTIVE ? VR_ALERT : 0) | (st & PLAYER_ATTACK || Scoped() ? VR_AIMING : 0) | (st & PLAYER_INTRUDE ? VR_INTRUDE : 0)
             | ((st & PLAYER_PAD_OFF) || (GM_GameStatus & STATE_PADRELEASE) ? VR_PAD_OFF : 0) | (st & PLAYER_CB_BOX ? VR_BOX : 0) | (st & PLAYER_CAUTION ? VR_ON_WALL : 0)
-            | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | (GV_PauseLevel ? VR_MENU : 0)
+            | (GM_GameStatus & STATE_NVG ? VR_NVG : 0) | (GM_GameStatus & STATE_THERMG ? VR_THERMAL : 0) | (GV_PauseLevel || crawling ? VR_MENU : 0)
             | (GM_Weapon == WP_Socom ? VR_RELEASE_FIRE : 0) | radar_flags;
         radar_flags = 0;
         scene.player[0] = c->mov.vx; scene.player[1] = c->mov.vy; scene.player[2] = c->mov.vz; scene.foot = Foot(c); scene.facing = c->rot.vy & 4095;
@@ -256,7 +281,7 @@ static void Capture(int which) {
         scene.life = GM_Vitality; scene.life_max = GM_VitalityMax;
     }
     scene.scope = fp ? HandScope() : SCOPE_NONE; scene.zoom = GM_Camera.zoom; if (!scene.scope) scene.sway[0] = scene.sway[1] = 0;
-    GearScene(&scene);
+    GearScene(&scene); if (crawling) scene.flags &= ~(VR_WEAPONS | VR_ITEMS);
     scene.ride = fp ? Ride() : RIDE_NONE; if (scene.ride) { const MATRIX *head = &GM_PlayerBody->objs->objs[6].world; scene.flags |= VR_RIDE; scene.stance = 0; scene.ceiling = 32000; scene.weapon = scene.item = -1; scene.gun = -1; scene.flags &= ~(VR_INTRUDE | VR_AIMING);
         scene.carrier = scene.ride == RIDE_JEEP && Takabe_JeepSystem.control ? Takabe_JeepSystem.control->rot.vy & 4095 : 0;
         if (scene.ride != RIDE_FIGHT) { static float still[3]; static int since; int fresh = !since || GV_Time != since + 1; since = GV_Time;      /* on the table he is shaken: his body jerks, your eyes must not */
@@ -274,6 +299,7 @@ static void Capture(int which) {
     if (GM_GameStatus & (STATE_DEMO | STATE_PADDEMO)) scene.flags |= VR_SCENE;
     if (GM_GameStatus & STATE_GAME_OVER) scene.flags |= VR_GAME_OVER;
     if (fp && PanelState() == PANEL_CHOOSING) scene.flags |= VR_PANEL;
+    scene.ahead = 1; scene.still = 0; if (fp && ListOpen() && input.slow) { if (!crawling && to_go <= 0) to_go = 1; scene.flags |= VR_SLOW; scene.ahead = to_go > 0 ? to_go : 1; scene.still = !passes; }
     scene.ask = 0; if (fp) { if (!scene.ride) Situation(); Skeleton(); }
     if (fp && was && c) {                                                                    /* write down anything that should not happen, for the problem report */
         static SVECTOR p; static int tick, told, steps; int dx = c->mov.vx - p.vx, dy = c->mov.vy - p.vy, dz = c->mov.vz - p.vz, d = SquareRoot0(dx * dx + dz * dz); steps++;
@@ -312,7 +338,22 @@ static void OwnFog(void) {
 
 /* What the radar shows, so the app can turn its map to match where you look. */
 void __real_MgsRadarPresent(MgsRadarFrame f);
-void __wrap_MgsRadarPresent(MgsRadarFrame f) { __real_MgsRadarPresent(f); if (f.active && !f.y) radar_flags = VR_RADAR_ON | (f.mode == MGS_RADAR_MAP && f.recovery_counter <= 0 ? VR_RADAR_MAP : 0); }
+static int radar_round;
+void __wrap_MgsRadarPresent(MgsRadarFrame f) { __real_MgsRadarPresent(f); if (f.active && !f.y) { radar_flags = VR_RADAR_ON | (f.mode == MGS_RADAR_MAP && f.recovery_counter <= 0 ? VR_RADAR_MAP : 0); radar_round = radar_round && radar_flags & VR_RADAR_MAP; } else radar_round = 0; }
+/* The map was a little window, wider than high. On a round dial that turns with you it has to reach as far up and down as to the sides, and needs no black frame. */
+extern int MENU_RadarRangeH, MENU_RadarRangeV; TILE *__real_menu_render_rect_8003DB2C(MenuPrim *prim, int x, int y, int w, int h, int rgb);
+TILE *__wrap_menu_render_rect_8003DB2C(MenuPrim *prim, int x, int y, int w, int h, int rgb) { static TILE none; if (radar_round && !rgb && (w == 1 || h == 1)) return &none; return __real_menu_render_rect_8003DB2C(prim, x, y, w, h, rgb); }
+/* The game puts the radar away while a list is open, for its list needs the room and nothing moves anyway. Now that things do move it stays. Marks before and
+ * after its drawing commands let the app draw it on a picture of its own, so nothing is in its way. Later commands are drawn first. */
+static void (*radar_was)(MenuWork *, u_long *);
+static void Mark(MenuWork *work, u_long *ot, unsigned what) { DR_TPAGE *t; _NEW_PRIM(t, work->prim); setlen(t, 1); t->code[0] = 0xf5000080u | what; addPrim(ot, t); }
+static void Radar(MenuWork *work, u_long *ot) {
+    const int state = work->field_2A_state, own = Active() && input.round_radar, stay = own && input.slow && ListOpen() && !(GV_PauseLevel & ~GV_PAUSE_MENU), high = MENU_RadarRangeV, time = GV_Time; radar_flags = 0; if (!own) { radar_was(work, ot); return; }
+    Mark(work, ot, 0x20); radar_round = 1; MENU_RadarRangeV = MENU_RadarRangeH; if ((time & 7) < 2) GV_Time = time + 2;      /* its dots blink, four times a second: not in the corner of your eye */
+    if (stay) work->field_2A_state = MENU_CLOSED; radar_was(work, ot); if (stay) work->field_2A_state = state; GV_Time = time; MENU_RadarRangeV = high;
+    if (radar_round && radar_flags) { DRAWENV e; int left = GV_Clock ? 320 : 0; DG_SetDefDrawEnv(&e, left + 235, 8, 69, 69); e.ofs[0] = left + 269; e.ofs[1] = 42; e.isbg = 0; SetDrawEnv(&work->radar.dr_env[GV_Clock], &e); }
+    radar_round = 0; if (radar_flags) Mark(work, ot, radar_flags & VR_RADAR_MAP ? 0x40 : 0); }
+void __real_menu_radar_init_8003B474(MenuWork *work); void __wrap_menu_radar_init_8003B474(MenuWork *work) { __real_menu_radar_init_8003B474(work); radar_was = work->field_2C_modules[MENU_RADAR]; work->field_2C_modules[MENU_RADAR] = Radar; }
 void __wrap_DG_ScreenChanl(DG_CHANL *c, int i) {
     __real_DG_ScreenChanl(c, i);
     DG_OBJS *p = PlayerObjs();
@@ -545,8 +586,8 @@ void __wrap_GV_UpdatePadSystem(void) {
 #endif
         before = b; }
     else if (Active() && !(GM_GameStatus & (STATE_PADDEMO | STATE_DEMO)) && GM_PlayerControl) {
-        static unsigned before; unsigned b = input.buttons; int crawl, dir = -1, pushing = input.step[0] * input.step[0] + input.step[1] * input.step[1] > 9;
-        int menu = GV_PauseLevel != 0;
+        static unsigned before, body_before, kept; static int listed; unsigned b = input.buttons; int crawl, dir = -1, pushing = input.step[0] * input.step[0] + input.step[1] * input.step[1] > 9;
+        int menu = GV_PauseLevel != 0 || crawling;
         if (!menu) {
             if (Lowering()) b &= ~PAD_SQUARE;
             b |= StanceButton(&crawl);
@@ -564,8 +605,10 @@ void __wrap_GV_UpdatePadSystem(void) {
         if (GM_GameStatus & STATE_PADRELEASE) b = 0, dir = -1;
         if (GM_GameStatus & STATE_PADMASK) { b &= GV_PadMask; if (!(GV_PadMask & PAD_UDLR)) dir = -1; }
         int port = input.second_port && (GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) ? 1 : 0;
-        for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = (i & 1) == port; p->status = on ? b : 0; p->press = on ? b & ~before : 0; p->release = on ? before & ~b : 0; p->quick = 0; p->dir = on ? dir : -1; }
-        before = b; }
+        /* The first two pads move Snake, the other two the lists. While one is open he only keeps up the weapon he had raised. */
+        unsigned body = b; if (crawling) { if (!listed) kept = body_before & PAD_SQUARE; body = Another() ? 0 : kept; dir = -1; b = Reeling(b & ~(PAD_START | PAD_SELECT)); } listed = crawling;
+        for (int i = 0; i < 4; i++) { GV_PAD *p = &GV_PadData[i]; int on = (i & 1) == port; unsigned is = i < 2 ? body : b, had = i < 2 ? body_before : before; p->status = on ? is : 0; p->press = on ? is & ~had : 0; p->release = on ? had & ~is : 0; p->quick = 0; p->dir = on ? dir : -1; }
+        before = b; body_before = body; }
     else if (input.second_port && GM_PlayerStatus & PLAYER_SECOND_AVAILABLE) for (int i = 0; i < 4; i += 2) { GV_PAD p = GV_PadData[i]; GV_PadData[i] = GV_PadData[i + 1]; GV_PadData[i + 1] = p; }      /* the same on the big screen */
     /* The Socom, PSG1 and Stinger fire when the button is let go. Lowering them must not.
      * On the big screen the button state arrives a frame or two after the app decides it, so the permission waits for the release. */
@@ -636,7 +679,7 @@ void __wrap_GM_SeSetSize(SVECTOR *pos, int id, int size) { Ears(1); __real_GM_Se
 
 /* Label the background, world and overlay layers so the app can lift the overlay out as a panel. */
 static int LayerCommand(const u_long *w, int n, void *u) { extern void Draw_FlushBuffer(void); if (n < 1) return -1;
-    uint32_t mode = w[0] & 0xffffff; Draw_FlushBuffer(); MgsGodotQueue(100, &mode, 4, 0, 0); return 1; }
+    uint32_t mode = w[0] & 0xffffff; Draw_FlushBuffer(); MgsGodotQueue(mode & 0x80 ? 101 : 100, &mode, 4, 0, 0); return 1; }
 void VrStart(void) { if (Psyz_GpuRegisterCommandHandler(0xf5, LayerCommand, NULL) != 0) { fputs("vr: cannot register layers\n", stderr); abort(); } throwing = 1; }
 void __wrap_MgsVideoTagChannel(void *env, int mode) {
     DR_ENV *p = env; unsigned n = getlen(p); __real_MgsVideoTagChannel(env, mode); n = getlen(p);

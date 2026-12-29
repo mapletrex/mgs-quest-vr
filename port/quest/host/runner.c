@@ -43,7 +43,7 @@ void host_present(const void *p, unsigned n) {
     const unsigned char *c = p, *end = c + n; bytes_total += n; Dump(1, p, n);
     while (c + 8 <= end) {
         uint32_t size, op; memcpy(&size, c, 4); memcpy(&op, c + 4, 4);
-        if (op == 100) { layer_count++; c += 8 + size; continue; }
+        if (op == 100 || op == 101) { layer_count++; c += 8 + size; continue; }
         if (op >= 40 || c + 8 + size > end) { printf("bad command %u size %u\n", op, size); host_exit(9); }
         if (op == 3 || op == 4 || op == 5) Memory(op, c + 8, size);
         op_count[op]++; if (op == 7 && ++frames >= frame_limit) { Summary("reached frame limit"); if (dump) fclose(dump); _exit(0); }

@@ -32,6 +32,7 @@ static void tourStep() {
     if (tourTick % 30 == 0) printf("[t] %d step %d %s at %d %d %d foot %d stance %d life %d flags %x granted %.0f %.0f run %.0f weapon %d ammo %d facing %d\n", tourTick, tourAt, last.stage, last.player[0], last.player[1], last.player[2], last.foot, last.stance, last.life, last.flags, last.granted[0], last.granted[1], last.run_speed, last.weapon, last.ammo, last.facing);
     if (tourAt >= (int)tour.size()) return;
     auto &w = tour[tourAt]; auto num = [&](int i) { return i < (int)w.size() ? atof(w[i].c_str()) : 0.; }; auto next = [&](const char *why) { printf("[tour] %d ", tourTick); for (auto &s : w) printf("%s ", s.c_str()); printf("%s, at %d %d %d stage %s\n", why, last.player[0], last.player[1], last.player[2], last.stage); tourAt++; tourTime = 0; stuckTicks = 0; }; tourTime++;
+    static bool resting = false; if (resting) t.touch[R] = true;
     auto press = [&](const std::string &n) { if (n == "a") t.primary[R] = true; if (n == "b") t.secondary[R] = true; if (n == "x") t.primary[L] = true; if (n == "y") t.secondary[L] = true; if (n == "menu") t.menu = true; if (n == "stick") t.stickClick[R] = true; if (n == "right") t.stickX[R] = 1; if (n == "left") t.stickX[R] = -1; if (n == "up") t.stickY[R] = 1; if (n == "down") t.stickY[R] = -1; if (n == "grip") t.squeeze[R] = t.squeeze[L] = 1; if (n == "pull") t.trigger[R] = 1; if (n == "rest") t.touch[R] = true; };
     if (w[0] == "go") { if (!fp) return; float dx = num(1) - last.player[0], dz = num(2) - last.player[2], d = std::hypot(dx, dz), near_ = w.size() > 3 ? num(3) : 150; if (d < near_) { next("arrived"); return; }
         float a = rig.frame(now()).headYaw - std::atan2(dx, dz), k = d < 500 ? 0.55f : 1; t.stickX[L] = std::sin(a) * k; t.stickY[L] = std::cos(a) * k;
@@ -46,6 +47,7 @@ static void tourStep() {
     else if (w[0] == "hold") { for (size_t i = 1; i + 1 < w.size(); i++) press(w[i]); if (tourTime > atoi(w.back().c_str())) next("ok"); }
     else if (w[0] == "push") { float a = num(2) * 0.0174533f; t.stickX[L] = std::sin(a); t.stickY[L] = std::cos(a); for (size_t i = 3; i < w.size(); i++) press(w[i]); if (tourTime >= num(1)) next("ok"); }      /* the walking stick, for so many ticks, that way */
     else if (w[0] == "link") { *(short *)(uintptr_t)(image_symbol("linkvarbuf") + strtoul(w[1].c_str(), 0, 16)) = (short)strtol(w[2].c_str(), 0, 16); next("set"); }      /* one of the game's saved numbers, both hex */
+    else if (w[0] == "finger") { resting = num(1) != 0; next("ok"); }      /* a finger on the trigger from now on */
     else if (w[0] == "word") { *(int *)(uintptr_t)image_symbol(w[1].c_str()) = atoi(w[2].c_str()); next("set"); }
     else if (w[0] == "warp") { if (wanted(strtoul(w[1].c_str(), 0, 16))) { short *me = (short *)(uintptr_t)*(uint32_t *)(uintptr_t)image_symbol("GM_PlayerControl"); me[0] = (short)(last.other[0] + num(2)); me[1] = (short)(last.other[1] + 30); me[2] = (short)(last.other[2] + num(3)); next("there"); } else next("NOBODY"); }      /* next to somebody */
     else if (w[0] == "contacts") { struct Entry { short freq; char name[18]; }; const Entry *e = (const Entry *)(uintptr_t)image_symbol("radio_memory"); const unsigned char *v = (const unsigned char *)(uintptr_t)(image_symbol("linkvarbuf") + atoi(getenv("VARS") ? getenv("VARS") : "0")); printf("[contacts] %d %s:", tourTick, last.stage); for (int i = 0; i < 16; i++) if (e[i].freq) printf(" %d %s,", e[i].freq, e[i].name);
@@ -65,6 +67,14 @@ static void tourStep() {
         else if (part_ == 2) { if (k > 30 && w.size() > 2 && w[2] == "look") { if (k > 60) { if (k % 40 < 3) press("b"); if (!list) { printf("[pick] list closed, tuned to %d\n", freq()); to(3); } } } else if (k > 47) { if (n >= 2) { if (k % 12 < 2) t.stickY[L] = -1; if (k % 12 == 11) n -= 2; } else if (n == 1) { if (k % 12 < 2) t.stickX[L] = 1; if (k % 12 == 11) n = 0; } else if (k % 12 == 5) { press("a"); } if (!list) { printf("[pick] %d is %d\n", (int)num(1), freq()); to(3); } } }
         else if (part_ == 3) { if (k > 150 && k % 20 < 3) press("b"); if (!open_) to(4); }
         else if (k > 30) next("hung up"); if (tourTime > 6000) next("STUCK"); }
+    else if (w[0] == "list") {      /* list weapon|item TICKS [moves]: open it with its button, go on a few places, leave it open that long, close it again */
+        int h = w.size() > 1 && w[1] == "item" ? 1 - rig.main() : rig.main(), n = (int)num(2), moves = w.size() > 3 ? (int)num(3) : 0; static int opened, shut; if (tourTime == 1) opened = shut = 0; bool open_ = last.flags & VR_MENU;
+        if (open_ && !opened) { opened = tourTime; printf("[list] open after %d ticks\n", tourTime); } if (opened && !open_ && !shut) { shut = tourTime; printf("[list] closed at %d, weapon %d item %d\n", tourTime, last.weapon, last.item); }
+        if (w.size() > 5 && opened && tourTime == opened + 30) { *(unsigned *)(uintptr_t)image_symbol(w[4].c_str()) |= (unsigned)strtoul(w[5].c_str(), 0, 0); printf("[list] now %s |= %s\n", w[4].c_str(), w[5].c_str()); }      /* something comes between */
+        if (tourTime >= 2 && tourTime < 5) t.secondary[h] = true; if (opened && tourTime > opened + 12 && moves > 0) { int k = (tourTime - opened - 12); if (k / 14 < moves && k % 14 < 3) t.stickY[rig.main()] = 1; }
+        if (opened && tourTime >= opened + n && tourTime < opened + n + 3) t.secondary[h] = true;
+        printf("[slow] %u flags %x still %d ahead %d other %d %d %d you %d %d %d\n", last.tick, last.flags, last.still, last.ahead, last.other[0], last.other[1], last.other[2], last.player[0], last.player[1], last.player[2]);
+        if ((shut && tourTime > shut + 25) || tourTime > n + 200) next(shut ? "ok" : opened ? "STUCK OPEN" : "NEVER OPENED"); }
     else if (w[0] == "shake") { shaking = tourTime < num(1); if (!shaking) next("ok"); }      /* both hands up and down, about four times a second */
     else if (w[0] == "equip") { if (tourTime == 1) equip = (int)num(1); if (tourTime > 20) next(last.weapon == (int)num(1) ? "ok" : "FAILED"); }      /* without the list */
     else if (w[0] == "shoulder") { shouldered = w.size() < 2 || w[1] != "off"; next("ok"); }
@@ -117,7 +127,7 @@ static void tourStep() {
     else next("?"); }
 /* PLAY picks what the pretend player does; each starts at game tick 100. */
 static void player() {
-    if (!tick) { rig.settings.wristRadar = !getenv("NO_WRIST"); if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("BIG")) rig.settings.bigScreen = true; if (getenv("PORT2")) rig.settings.secondPort = true; if (getenv("ORIGINAL")) rig.settings.originalWalk = true; if (getenv("FAST")) rig.settings.speed = atof(getenv("FAST")); if (getenv("LEFTY")) rig.settings.leftHanded = true; if (getenv("FEW")) rig.settings.allContacts = false; }
+    if (!tick) { if (getenv("RADAR")) rig.settings.radarAt = atoi(getenv("RADAR")); if (getenv("FROZEN")) rig.settings.slowMotion = false; if (getenv("SMOOTH")) rig.settings.snapTurn = false; if (getenv("BIG")) rig.settings.bigScreen = true; if (getenv("PORT2")) rig.settings.secondPort = true; if (getenv("ORIGINAL")) rig.settings.originalWalk = true; if (getenv("FAST")) rig.settings.speed = atof(getenv("FAST")); if (getenv("LEFTY")) rig.settings.leftHanded = true; if (getenv("FEW")) rig.settings.allContacts = false; }
     const char *m = getenv("PLAY"); std::string play = m ? m : ""; float yaw = 0, pitch = -0.15f; V3 at{0.1f, 1.72f, 0.2f}; int k = tick - 100; int R = rig.main(), L = 1 - R; float side = R ? 1.f : -1.f;
     t = {}; t.headValid = t.handValid[0] = t.handValid[1] = true; V3 hand{0.18f * side, -0.22f, -0.42f};
     if (play == "walk") { at.z -= 1.0f * ramp(100, 160); at.x += 0.6f * ramp(170, 200); }              /* real steps */

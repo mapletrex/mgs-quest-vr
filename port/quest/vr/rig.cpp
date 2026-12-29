@@ -9,7 +9,7 @@ enum { L2 = 1, R2 = 2, L1 = 4, R1 = 8, TRIANGLE = 0x10, CIRCLE = 0x20, CROSS = 0
 static V3 flat(V3 v) { return {v.x, 0, v.z}; }
 static float &axis(V3 &v, int k) { return k ? v.z : v.x; }
 /* --- where you are --- */
-V3 Rig::correction(double now) const { if (last.flags & VR_RIDE) return err * (1 - clampf(float((now - tickAt) / tickSpan), 0, 1)); float k = clampf(float((now - tickAt) / 0.0333), 0, 1), y = std::exp(-float(now - tickAt) / 0.07f); return {err.x * (1 - k), err.y * y, err.z * (1 - k)}; }
+V3 Rig::correction(double now) const { if (last.flags & VR_RIDE) return err * (1 - clampf(float((now - tickAt) / tickSpan), 0, 1)); float k = clampf(float((now - tickAt) / stretch), 0, 1), y = stretch > 0.05f ? 1 - k : std::exp(-float(now - tickAt) / 0.07f); return {err.x * (1 - k), err.y * y, err.z * (1 - k)}; }
 Pose Rig::worldFrom(double now) const {
     Quat q = yawQuat(yaw + yawErr * (1 - clampf(float((now - tickAt) / tickSpan), 0, 1))); Pose w{q, snake + predicted + correction(now) + V3{0, lift + extra + settings.heightOffset, 0} - rotate(q, flat(anchor))};
     if (!fp) return w;
@@ -34,7 +34,7 @@ void Rig::scene(const VrScene &s, double now) {
     asked = asked - askedAtTick; predicted = predicted - predictedAtTick; askedAtTick = predictedAtTick = {};
     anchor = anchor + rotate(yawQuat(-yaw), {roomAtTick.x * share[0], 0, roomAtTick.z * share[1]}); roomAtTick = {};
     bool ride = fp && s.flags & VR_RIDE, jump = !have || !was || newStage || length(pos - snake) > 1.5f; V3 wasAt = snake; if (jump || !ride) yawErr = 0; else { float d = s.ride == RIDE_JEEP ? wrapPi(fromGameAngle(s.carrier) - fromGameAngle(last.carrier)) : 0; if (std::fabs(d) > 0.5f) d = 0; yaw = wrapPi(yaw + d); yawErr = -d; }      /* what carries you turns you with it */
-    snake = pos; last = s; have = true; tickSpan = clampf(float(now - tickAt), 0.012f, 0.1f); tickAt = now; if (scope()) fromScope = true; else if (!fp && !(s.flags & VR_PLAYER)) fromScope = false;      /* he lies down for the sniper rifle and gets up after it: that was not you */
+    stretch = std::max(1, s.ahead) * 0.0333f; snake = pos; last = s; have = true; tickSpan = clampf(float(now - tickAt), 0.012f, 0.1f); tickAt = now; if (scope()) fromScope = true; else if (!fp && !(s.flags & VR_PLAYER)) fromScope = false;      /* he lies down for the sniper rifle and gets up after it: that was not you */
     err = before - (snake + predicted - rotate(yawQuat(yaw), anchor)); if (jump || length(err) > 1.5f) err = {}; else if (ride) err = wasAt - snake;      /* carried along: exactly in step with the pieces around you */
     if (fp && t.headValid && (!was || newStage || wantAlign)) { align(s); wantAlign = false; } }
 int Rig::bodyStance() const {                                                      /* what your body does; the stick can only ask for lower */
@@ -114,7 +114,7 @@ void Rig::place(const Pose &w, int h, bool holding, float *o) const {
     const VrArm &a = last.arm[h]; V3 palm = a.hand >= 0 && a.palm[1] < -10 ? V3{a.palm[0], a.palm[1], a.palm[2]} : V3{0, -72, 0}; if (holding && h == 0) { const VrArm &r = last.arm[1]; if (r.hand >= 0 && r.palm[1] < -10) palm = {-r.palm[0], r.palm[1], r.palm[2]}; }
     V3 p = handAt(w, h) * 1000 - (x * palm.x + y * palm.y + z * palm.z); V3 c[4] = {x, y, z, p}; for (int i = 0; i < 4; i++) { o[i] = c[i].x; o[4 + i] = c[i].y; o[8 + i] = c[i].z; } }
 RigFrame Rig::frame(double now) {
-    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.ask = last.ask; f.motion = motion; f.worldFromStage = worldFrom(now); int m = main(); f.weaponsOpen = window[m]; f.itemsOpen = window[1 - m]; f.stance = stance(); f.bodyStance = last.stance; f.weapon = have ? last.weapon : -1; f.item = have ? last.item : -1; f.ammo = last.ammo; f.limited = limited; f.thick = last.arm[1 - m].thick; f.scope = scope(); f.glasses = have && !fp && last.flags & VR_PLAYER && !(last.flags & VR_CODEC) && (last.item == 1 || last.item == 12); f.travel = travel; f.headYaw = headHeading() + yaw;
+    std::lock_guard<std::mutex> g(lock); RigFrame f; f.haveScene = have; f.firstPerson = fp && t.headValid; f.flags = last.flags; f.ask = last.ask; f.motion = motion; f.worldFromStage = worldFrom(now); int m = main(); f.weaponsOpen = window[m]; f.slow = fp && last.flags & VR_SLOW; f.itemsOpen = window[1 - m]; f.stance = stance(); f.bodyStance = last.stance; f.weapon = have ? last.weapon : -1; f.item = have ? last.item : -1; f.ammo = last.ammo; f.limited = limited; f.thick = last.arm[1 - m].thick; f.scope = scope(); f.glasses = have && !fp && last.flags & VR_PLAYER && !(last.flags & VR_CODEC) && (last.item == 1 || last.item == 12); f.travel = travel; f.headYaw = headHeading() + yaw;
     f.ride = f.firstPerson && last.flags & VR_RIDE ? last.ride : 0; if (f.firstPerson) for (int h = 0; h < 2; h++) if ((f.boneValid[h] = t.handValid[h])) { if (gear.moved[h]) f.bone[h] = gear.hand[h]; else place(f.worldFromStage, h, h == m && last.weapon >= 0, f.bone[h].m); }
     f.hurt = last.life < last.life_max; if (f.firstPerson && sighting) { f.sight = last.scope; f.sightZoom = zoomNow; f.sightYaw = aimYaw + sway[0] / 651.9f; f.sightPitch = aimPitch - sway[1] / 651.9f; }
     for (int w : last.weapons) if (w != -1 && have && last.flags & VR_PLAYER) f.carries = true;
@@ -141,7 +141,7 @@ void Rig::input(VrInput &o) {
     std::lock_guard<std::mutex> g(lock); memset(&o, 0, sizeof o); o.set_weapon = o.set_item = -2; o.use_item = -1; o.enabled = t.headValid && !settings.bigScreen; o.push = -1; o.second_port = settings.secondPort; if (!o.enabled) return;
     int m = main(), f = 1 - m; float head = wrapPi(headHeading() + yaw); V3 aim = rotate(t.aim[m].q, {0, 0, -1}); bool aims = aiming() && t.handValid[m];
     o.heading = toGameAngle(aims ? headingOf(aim) + yaw : head); o.head_dir = toGameAngle(head);
-    o.ride = settings.rideInside; o.scope_by_hand = settings.scopeByHand; o.all_contacts = settings.allContacts; { float a = aimYaw * 651.8986f; o.barrel[0] = a < 0 ? a + 4096 : a; o.barrel[1] = -aimPitch * 651.8986f; }
+    o.ride = settings.rideInside; o.scope_by_hand = settings.scopeByHand; o.all_contacts = settings.allContacts; o.slow = settings.slowMotion; o.round_radar = settings.radarAt != RADAR_PANEL; { float a = aimYaw * 651.8986f; o.barrel[0] = a < 0 ? a + 4096 : a; o.barrel[1] = -aimPitch * 651.8986f; }
     if (fp && last.flags & VR_RIDE) {                                             /* carried along by the game: its own controls, on your hands */
         uint32_t b = 0; float sx = t.stickX[f], sy = t.stickY[f]; bool a = t.primary[m] || t.trigger[m] > 0.55f, c = t.secondary[m], grip = gripWas[0] || gripWas[1]; asked = predicted = askedAtTick = predictedAtTick = roomAtTick = {};
         if (last.ride == RIDE_ROPE) { if (std::max(std::fabs(sx), std::fabs(sy)) > 0.5f) b |= std::fabs(sy) > std::fabs(sx) ? (sy > 0 ? UP : DOWN) : (sx > 0 ? RIGHT : LEFT); else if (a) b |= DOWN; if (a) { if (beat++ % 7 < 4) b |= CROSS; } else beat = 0;      /* the game wants a second press in the air to let the rope run: keep holding and that happens by itself */ 

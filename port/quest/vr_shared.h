@@ -8,7 +8,7 @@ enum {                                                   /* VrScene.flags */
     VR_PLAYER = 1, VR_FIRST_PERSON = 2, VR_ALERT = 4, VR_AIMING = 8, VR_INTRUDE = 16, VR_PAD_OFF = 32,
     VR_BOX = 64, VR_CLIMB = 128, VR_ON_WALL = 256, VR_NVG = 512, VR_THERMAL = 1024, VR_MENU = 2048, VR_GAME_OVER = 4096, VR_RELEASE_FIRE = 8192,
     VR_RADAR_MAP = 16384, VR_RADAR_ON = 32768, VR_LOADING = 65536,
-    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216, VR_CARD = 33554432, VR_CONTACTS = 67108864 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride / saving or loading */
+    VR_FREE = 131072, VR_HOLDING = 262144, VR_CODEC = 524288, VR_SCENE = 1048576, VR_WEAPONS = 2097152, VR_ITEMS = 4194304, VR_PANEL = 8388608, VR_RIDE = 16777216, VR_CARD = 33554432, VR_CONTACTS = 67108864, VR_SLOW = 134217728 };     /* you move him directly / he holds a guard / Codec open / cutscene / he may change weapons, items now / choosing a floor at an elevator panel / the game moves him: see ride / saving or loading */
 enum { RIDE_NONE, RIDE_ROPE, RIDE_JEEP, RIDE_FIGHT, RIDE_TABLE };         /* VrScene.ride: down the tower on a rope, at the gun of the jeep, the last fight, strapped to the table. He has other controls there. */
 enum { SCOPE_NONE, SCOPE_RIFLE, SCOPE_LAUNCHER };                             /* VrScene.scope: aiming with the sniper rifle or the Stinger, from his own eyes */
 enum { ASK_ACTION = 1, ASK_KNOCK = 2, ASK_GRAB = 4, ASK_CALL = 8, ASK_VENT = 16, ASK_EMPTY = 32, ASK_DETONATE = 64, ASK_HEAL = 128, ASK_GAS = 256, ASK_LADDER = 512, ASK_RELOADING = 1024, ASK_TOUCH_LEFT = 2048, ASK_TOUCH_RIGHT = 4096, ASK_PORT = 8192 };   /* VrScene.ask: what can be done right now */
@@ -42,6 +42,7 @@ typedef struct {
     uint32_t n_parts, n_quads, n_effects, parts, quads, effects;   /* low addresses */
     float camera[12]; int32_t screen;                     /* native camera: local (x right, y down, z forward) to world */
     int32_t player[3], foot, facing, stance, weapon, item, ammo, magazine, life, life_max;
+    int32_t ahead, still;                                 /* slow motion: ticks until the world moves again (1: every tick), and whether it stood still in this one */
     float granted[2];                                     /* how much of the step you asked for the game allowed */
     float run_speed;                                      /* mm per tick his own running covers; 0 until seen */
     uint32_t ask, player_object; VrArm arm[2], leg[2]; int32_t torso, neck, head_piece; float neck_at[3], head_at[3]; int32_t root_turn;      /* arms and legs: left, right; root_turn: his heading this tick */
@@ -81,6 +82,8 @@ typedef struct {                                          /* app to game, sample
     float barrel[2];                                      /* where a scoped weapon points: heading, and down; 4096 a turn */
     uint32_t scope_by_hand;                               /* sniper rifle and Stinger are aimed like the real thing, not on the big screen */
     uint32_t all_contacts;                                /* the list of Codec frequencies shows every one there is */
+    uint32_t round_radar;                                 /* the radar has a dial of its own */
+    uint32_t slow;                                        /* the world crawls on while a weapon or item is picked, instead of standing still */
     uint32_t by_hand, mag, mag_gone;                      /* reloading is done by hand; what just happened to the magazine; do not draw the one that is part of the rifle */
     int32_t set_weapon, set_item, use_item;               /* taken from or put back on the body: -2 no change, -1 nothing; use_item: eaten or swallowed, -1 none */
 } VrInput;

@@ -36,6 +36,9 @@ one() { kind=$1 f=$2; b=$(echo "$kind/${f#/}" | sed "s#$W/##; s#${R#/}/##; s#${R
         */onoda/abst/ab_ch.c|*/onoda/open/open.c) w=1; case $f in */ab_ch.c) w='work->disc_no';; esac
           W_=$w perl -0pi -e 's/(case 2:\s*\n)(\s*param\[ ?0 ?\] = 0;\s*\n\s*CdControlB\( ?CdlNop)/$1 VrDiscOpen();\n$2/; s/(case 3:\s*\n)(\s*param\[ ?0 ?\] = 0;\s*\n\s*CdControlB\( ?CdlNop)/$1 VrDiscClose($ENV{W_});\n$2/; s/!= 0 && \( ?press & PAD_START ?\)/!= 0/; s/^/void VrDiscOpen(void); void VrDiscClose(int);\n/' "$src"; [ "$(grep -c 'VrDisc' "$src")" = 3 ] || exit 1;;
         */libgv/actor.c) sed -i 's/^\( *\)act( this );/\1{ extern void VrShield( void ( * )( GV_ACT * ), GV_ACT * ); VrShield( act, this ); }/' "$src"; grep -q VrShield "$src" || exit 1;;
+        # A spoken line that is over counted for one tick only. Without the seconds a CD drive took to find it, a short one can be over before anybody looks, and the
+        # fight with Mantis waited for it forever. Now it counts until somebody has looked or the line is spoken again.
+        */game/vox.c) sed -i 's/if ( vox_end == 1 && last_voxcode == code )/if ( code != -1 \&\& last_voxcode == code )/; s/^\( *\)vox_queue\[ num_queued \] = code;/\1if ( last_voxcode == code ) last_voxcode = -1;\n&/; s/^\( *\)GM_VoxStream( voxcode, 0 );/\1if ( last_voxcode == voxcode ) last_voxcode = -1;\n&/' "$src"; [ "$(grep -c 'code != -1 && last_voxcode == code\|if ( last_voxcode == ' "$src")" = 3 ] || exit 1;;
         */zako14/override.c) sed -i 's/^static void s14e_/void s14e_/' "$src";; esac;;
     psyz) D="-Urandom -I$R/vendor/psyz/decomp/include";;
     plat) D="-DPSYZ_GODOT_REMOTE -D_FILE_OFFSET_BITS=64 -iquote $P/platform -I$P";;

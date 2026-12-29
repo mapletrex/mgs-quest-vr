@@ -248,6 +248,9 @@ void __wrap_GV_ExecActorSystem(void) {
     __real_GV_ExecActorSystem();
     if (passes && ListOpen()) GV_PauseLevel |= GV_PAUSE_MENU;
     if (crawling && ListOpen() && Interrupted()) { int right = menus->field_2A_state == MENU_RIGHT_OPEN; printf("[vr] list closed: status %x game %x\n", GM_PlayerStatus, GM_GameStatus); menus->field_2A_state = MENU_CLOSED; GV_PauseLevel &= ~GV_PAUSE_MENU; if (right) menu_weapon_update_helper2_helper2_8003E3B0(menus); else menu_item_close(menus); }
+#ifdef VR_TRACE
+    { static int was = -1; int now = GV_PauseLevel | (menus ? menus->field_2A_state : 0) << 8 | (GM_GameStatus & STATE_GAME_OVER ? 1 << 16 : 0); if (now != was) printf("[pause] %d level %d menu %d status %x game %x load %x active %d\n", GV_Time, GV_PauseLevel, menus ? menus->field_2A_state : -1, GM_PlayerStatus, GM_GameStatus, GM_LoadRequest, Active()); was = now; }
+#endif
     passes = 0; }
 static unsigned touched; static int radar_flags, codec_open, card_open, list_open; static void Situation(void); static void Skeleton(void);
 extern int VrGuarded(void (*)(int), int, const char *);
